@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Find Me in Penang</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600&family=DM+Sans:wght@400;500;700&display=swap">
+<style>
+  :root {
+    --sea: #0e6e7a;
+    --sea-deep: #0a4f58;
+    --sand: #fbf7f0;
+    --ink: #1d2a2c;
+    --muted: #5d6f72;
+    --pin: #e0533d;
+    --display: "Fraunces", Georgia, serif;
+    --body: "DM Sans", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font-family: var(--body); color: var(--ink); background: var(--sand); }
+  #map { position: fixed; inset: 0; }
+
+  .card {
+    position: fixed; z-index: 1000;
+    left: max(12px, env(safe-area-inset-left));
+    right: max(12px, env(safe-area-inset-right));
+    bottom: calc(16px + env(safe-area-inset-bottom));
+    max-width: 420px; margin: 0 auto;
+    background: var(--sand); border-radius: 18px;
+    padding: 18px 20px; box-shadow: 0 10px 30px rgba(10, 40, 45, .25);
+    display: grid; gap: 10px;
+  }
+  .card h1 { font-family: var(--display); font-size: 1.5rem; margin: 0; color: var(--sea-deep); text-wrap: balance; }
+  .card p { margin: 0; color: var(--muted); line-height: 1.45; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    font: 600 1rem var(--body); border: 0; border-radius: 12px;
+    padding: 12px 16px; cursor: pointer; flex: 1 1 auto;
+    background: var(--sea); color: #fff;
+  }
+  button.ghost { background: transparent; color: var(--sea); border: 1.5px solid var(--sea); }
+  button:focus-visible { outline: 3px solid var(--pin); outline-offset: 2px; }
+  button[hidden] { display: none; }
+  .coords { font-variant-numeric: tabular-nums; font-size: .85rem; color: var(--muted); }
+
+  .me {
+    width: 18px; height: 18px; border-radius: 50%;
+    background: var(--pin); border: 3px solid #fff;
+    box-shadow: 0 0 0 0 rgba(224, 83, 61, .6);
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse { to { box-shadow: 0 0 0 18px rgba(224, 83, 61, 0); } }
+  @media (prefers-reduced-motion: reduce) { .me { animation: none; } }
+
+  button.ghost.active { background: var(--pin); border-color: var(--pin); color: #fff; }
+  #map.placing { cursor: crosshair; }
+  .closure-pin {
+    width: 26px; height: 26px; border-radius: 50% 50% 50% 0;
+    background: var(--pin); border: 2px solid #fff; transform: rotate(-45deg);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, .35);
+    display: grid; place-items: center;
+  }
+  .closure-pin::after {
+    content: ""; width: 12px; height: 3px; background: #fff; border-radius: 2px;
+    transform: rotate(45deg);
+  }
+  .leaflet-tooltip.closure-label {
+    font: 700 .8rem var(--body); color: #fff; background: var(--pin);
+    border: 0; border-radius: 6px; padding: 3px 8px;
+  }
+  .leaflet-tooltip.closure-label::before { border-top-color: var(--pin); }
+  .closure-popup button { padding: 6px 12px; font-size: .85rem; margin-top: 6px; width: 100%; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div class="card">
+  <h1 id="title">Selamat datang to Penang!</h1>
+  <p id="msg">Tap below to show where you are on the map. Your browser will ask first, and your location stays on your phone.</p>
+  <div class="row">
+    <button id="locate">Show my location</button>
+    <button id="share" class="ghost" hidden>Send it to me</button>
+    <button id="closure" class="ghost">Mark road closure</button>
+  </div>
+  <div id="coords" class="coords" hidden></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+  const PENANG = [5.38, 100.28];
+  const map = L.map('map', { zoomControl: false }).setView(PENANG, 11);
+  L.control.zoom({ position: 'topright' }).addTo(map);
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19,
+    attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors'
+  }).addTo(map);
+
+  const spots = [
+    ['George Town', 5.4141, 100.3288],
+    ['Penang Hill', 5.4246, 100.2690],
+    ['Batu Ferringhi', 5.4722, 100.2460],
+    ['Kek Lok Si Temple', 5.3992, 100.2737],
+    ['Penang Bridge', 5.3546, 100.3496],
+    ['Penang Airport', 5.2971, 100.2770]
+  ];
+  spots.forEach(([name, lat, lng]) =>
+    L.circleMarker([lat, lng], { radius: 6, color: '#0a4f58', fillColor: '#0e6e7a', fillOpacity: .9, weight: 2 })
+      .bindTooltip(name).addTo(map));
+
+  const btn = document.getElementById('locate');
+  const shareBtn = document.getElementById('share');
+  const msg = document.getElementById('msg');
+  const title = document.getElementById('title');
+  const coordsEl = document.getElementById('coords');
+  const icon = L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
+  let marker, circle, last, firstFix = true;
+
+  // Rough box around Penang Island + Seberang Perai
+  const inPenang = (lat, lng) => lat > 5.1 && lat < 5.6 && lng > 100.15 && lng < 100.55;
+
+  btn.addEventListener('click', () => {
+    if (!navigator.geolocation) {
+      msg.textContent = "This browser can't share location. Try opening the link in Chrome or Safari.";
+      return;
+    }
+    btn.disabled = true;
+    btn.textContent = 'Finding you…';
+    navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 10000, timeout: 20000 });
+  });
+
+  function onPos(pos) {
+    const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+    last = { lat, lng };
+    if (!marker) {
+      marker = L.marker([lat, lng], { icon }).addTo(map).bindTooltip('You are here');
+      circle = L.circle([lat, lng], { radius: accuracy, color: '#e0533d', weight: 1, fillOpacity: .1 }).addTo(map);
+    } else {
+      marker.setLatLng([lat, lng]);
+      circle.setLatLng([lat, lng]).setRadius(accuracy);
+    }
+    if (firstFix) {
+      map.flyTo([lat, lng], inPenang(lat, lng) ? 15 : 12);
+      firstFix = false;
+    }
+    title.textContent = inPenang(lat, lng) ? 'Found you!' : "You're not in Penang yet";
+    msg.textContent = inPenang(lat, lng)
+      ? 'The red dot is you. It moves as you do.'
+      : 'The red dot is you. Zoom out to see how far Penang is.';
+    coordsEl.hidden = false;
+    coordsEl.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)} · ±${Math.round(accuracy)} m`;
+    btn.hidden = true;
+    shareBtn.hidden = false;
+  }
+
+  function onErr(err) {
+    btn.disabled = false;
+    btn.textContent = 'Try again';
+    msg.textContent = err.code === 1
+      ? 'Location is turned off for this page. Allow it in your browser settings, then try again.'
+      : "Couldn't get your location. Check that location services are on, then try again.";
+  }
+
+  // Lets her send the spot back by WhatsApp/Messages, only if she taps it
+  shareBtn.addEventListener('click', async () => {
+    if (!last) return;
+    const link = `https://maps.google.com/?q=${last.lat},${last.lng}`;
+    try {
+      if (navigator.share) await navigator.share({ title: "I'm here", text: "I'm here:", url: link });
+      else { await navigator.clipboard.writeText(link); shareBtn.textContent = 'Link copied!'; }
+    } catch (e) { /* cancelled */ }
+  });
+
+  // Road closures: toggle mode, then tap the map to drop a labelled pin
+  const closureBtn = document.getElementById('closure');
+  const closureIcon = L.divIcon({ className: '', html: '<div class="closure-pin"></div>', iconSize: [26, 26], iconAnchor: [13, 30], tooltipAnchor: [0, -30], popupAnchor: [0, -30] });
+  const STORE = 'penang-road-closures';
+  let closures = [], placing = false, savedMsg;
+
+  function saveClosures() {
+    try { localStorage.setItem(STORE, JSON.stringify(closures)); } catch (e) { /* storage blocked */ }
+  }
+
+  function addClosure(lat, lng, label) {
+    const entry = { lat, lng, label };
+    const pin = L.marker([lat, lng], { icon: closureIcon }).addTo(map)
+      .bindTooltip(label, { permanent: true, direction: 'top', className: 'closure-label' });
+    const box = L.DomUtil.create('div', 'closure-popup');
+    box.append(Object.assign(document.createElement('strong'), { textContent: label }));
+    const del = Object.assign(document.createElement('button'), { textContent: 'Remove pin' });
+    del.addEventListener('click', () => {
+      map.removeLayer(pin);
+      closures = closures.filter(c => c !== entry);
+      saveClosures();
+    });
+    box.append(del);
+    pin.bindPopup(box);
+    closures.push(entry);
+  }
+
+  try {
+    JSON.parse(localStorage.getItem(STORE) || '[]').forEach(c => addClosure(c.lat, c.lng, c.label));
+  } catch (e) { /* storage blocked or corrupt */ }
+
+  closureBtn.addEventListener('click', () => {
+    placing = !placing;
+    closureBtn.classList.toggle('active', placing);
+    map.getContainer().classList.toggle('placing', placing);
+    closureBtn.textContent = placing ? 'Done' : 'Mark road closure';
+    if (placing) {
+      savedMsg = msg.textContent;
+      msg.textContent = 'Tap the road on the map where it is closed.';
+    } else {
+      msg.textContent = savedMsg;
+    }
+  });
+
+  map.on('click', e => {
+    if (!placing) return;
+    const label = prompt('Label for this pin:', 'Road closed');
+    if (label === null) return;
+    addClosure(e.latlng.lat, e.latlng.lng, label.trim() || 'Road closed');
+    saveClosures();
+  });
+</script>
+</body>
+</html>
