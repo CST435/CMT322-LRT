@@ -555,7 +555,7 @@ function render() {
 function start() {
   $('#footer-hotline').textContent = HOTLINE;
   $('#footer-hours').textContent = OFFICE_HOURS;
-  $('#footer-address').textContent = OFFICE_ADDRESS;
+  $('#footer-address').innerHTML = esc(OFFICE_ADDRESS).replace('FuturePenang, ', 'FuturePenang,<br>');
   $('#foot-sub').addEventListener('submit', e => {
     e.preventDefault();
     const inp = $('#foot-email'), err = $('#foot-err'), v = inp.value.trim();
