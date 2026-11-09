@@ -1,0 +1,849 @@
+/* FuturePenang prototype: pages for logged-in users (community, business owner, officer, admin)
+   and the Report a Problem wizard. Uses helpers from app.js. */
+
+/* ---------- Shared bits ---------- */
+function myBiz() { return BUSINESSES.filter(b => b.owner === USERS.business.id); }
+function myReports() { const u = user(); return u ? CONCERNS.filter(c => c.reporter === u.id) : []; }
+function concernGroups(list = CONCERNS) {
+  const g = {};
+  list.forEach(c => { const k = `${c.type}|${c.area}`; (g[k] = g[k] || { type: c.type, area: c.area, items: [] }).items.push(c); });
+  return Object.values(g).sort((a, b) => b.items.length - a.items.length || maxDate(b) .localeCompare(maxDate(a)));
+}
+function maxDate(g) { return g.items.map(c => c.date).sort().pop(); }
+function statCard(href, num, label, sub = '', tone = '') {
+  const tag = href ? 'a' : 'div';
+  return `<${tag} class="stat-card ${tone}" ${href ? `href="${href}"` : ''}><span class="num">${num}</span><span class="lbl">${esc(label)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</${tag}>`;
+}
+function notify(role, text, href) {
+  (NOTIFICATIONS[role] = NOTIFICATIONS[role] || []).unshift({ id: 'n' + Date.now() + Math.random(), date: DEMO_TODAY, text, href, read: false });
+}
+function nearestStation(lat, lng) {
+  return STATIONS.map(s => ({ s, d: (s.lat - lat) ** 2 + (s.lng - lng) ** 2 })).sort((a, b) => a.d - b.d)[0].s;
+}
+function replyThread(replies) {
+  if (!replies.length) return '<p class="muted small" style="margin:8px 0 0">No reply yet. We aim to reply within 3 working days.</p>';
+  return `<div class="stack" style="margin-top:12px">${replies.map(r => `<div class="callout" style="margin:0"><strong>${esc(r.from)}</strong> <span class="muted small">&middot; ${esc(fmtDate(r.date))}</span><p style="margin:4px 0 0">${esc(r.text)}</p></div>`).join('')}</div>`;
+}
+
+/* A modal dialog that can ask for a reason. Resolves to the reason text (or '') when confirmed, null when cancelled. */
+function askDialog({ title, text, confirmLabel, danger = false, reasonLabel = '', reasonRequired = false, options = null }) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.setAttribute('aria-labelledby', 'dlg-title');
+    d.innerHTML = `<form method="dialog" novalidate>
+      <div class="dlg-head"><h2 id="dlg-title">${esc(title)}</h2></div>
+      <div class="dlg-body"><p>${text}</p>
+        ${options ? selectField({ id: 'dlg-opt', label: 'Reason', options, required: reasonRequired }) : ''}
+        ${reasonLabel ? textareaField({ id: 'dlg-reason', label: reasonLabel, required: reasonRequired && !options, rows: 3 }) : ''}</div>
+      <div class="dlg-foot"><button class="btn ${danger ? 'btn-danger' : ''}" value="ok">${esc(confirmLabel)}</button><button class="btn btn-secondary" value="cancel" formnovalidate>Cancel</button></div></form>`;
+    document.body.appendChild(d);
+    const form = $('form', d);
+    let done = false;
+    const finish = v => { if (done) return; done = true; d.close(); d.remove(); resolve(v); };
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      if (e.submitter && e.submitter.value === 'cancel') { finish(null); return; }
+      const opt = options ? val('dlg-opt') : '';
+      const why = reasonLabel ? val('dlg-reason') : '';
+      const errs = [];
+      if (reasonRequired && options && !opt) errs.push({ id: 'dlg-opt', msg: 'Choose a reason.' });
+      if (reasonRequired && !options && !why) errs.push({ id: 'dlg-reason', msg: 'Enter a reason. The person will see it.' });
+      if (!showErrors(form, errs)) return;
+      finish([opt, why].filter(Boolean).join(': '));
+    });
+    d.addEventListener('cancel', e => { e.preventDefault(); finish(null); });
+    d.showModal();
+  });
+}
+
+/* ---------- Dashboards ---------- */
+function pageDashboard() {
+  if (S.role === 'officer') return dashOfficer();
+  if (S.role === 'admin') return dashAdmin();
+  if (S.role === 'business') return dashBusiness();
+  return dashCommunity();
+}
+
+function dashCommunity() {
+  const notices = activeNotices();
+  const reps = myReports();
+  const open = reps.filter(r => r.status !== 'resolved');
+  const nums = noticeNumbers();
+  const html = head({ crumbs: [['My Dashboard']], title: 'My Dashboard', desc: 'Your reports and the latest notices.',
+    action: `<a class="btn" href="#/report">${icon('flag')}Report a problem</a>` }) +
+  body(`<div class="grid g3">
+      ${statCard('#/news', notices.length, 'Active notices', 'Across the Mutiara Line')}
+      ${statCard('#/tickets', open.length, 'Your open tickets', `${reps.length} tickets in total`, open.length ? 'warn' : 'ok')}
+      ${statCard('#/notifications', unreadCount(), 'Unread notifications', '', unreadCount() ? 'alert' : '')}
+    </div>
+    <section class="section"><div class="section-head"><h2>Latest notices</h2><a href="#/news">See all ${icon('arrow')}</a></div>
+      <ul class="result-list">${notices.slice(0, 3).map(n => noticeResult(n, nums[n.id])).join('')}</ul></section>`);
+  return { title: 'My Dashboard', html };
+}
+
+function dashBusiness() {
+  const mine = myBiz();
+  const reqs = ACCESS_REQUESTS.filter(r => r.owner === USERS.business.id);
+  const pending = reqs.filter(r => r.status === 'pending').length;
+  const areas = [...new Set(mine.map(b => b.area))];
+  const notices = activeNotices().filter(n => areas.includes(n.area));
+  const nums = noticeNumbers();
+  const html = head({ crumbs: [['My Dashboard']], title: 'My Dashboard', desc: 'How your premises appear to customers, your access requests and works nearby.',
+    action: `<a class="btn" href="#/access/new">${icon('plus')}New access request</a>` }) +
+  body(`<div class="grid g3">
+      ${statCard('#/premises', mine.length, 'Premises listed', mine.filter(b => b.status !== 'open').length + ' shown with limited access or closed')}
+      ${statCard('#/access', pending, 'Access requests waiting', `${reqs.length} requests in total`, pending ? 'warn' : 'ok')}
+      ${statCard('#/notifications', unreadCount(), 'Unread notifications', '', unreadCount() ? 'alert' : '')}
+    </div>
+    <section class="section"><div class="section-head"><h2>Your premises</h2><a href="#/premises">Manage my premises ${icon('arrow')}</a></div>
+      <ul class="task-list">${mine.map(b => `<li><span class="grow"><strong>${esc(b.name)}</strong><br><span class="small muted">${esc(b.address)}</span></span>${badge(BIZ_STATUS[b.status])}<a class="btn btn-secondary btn-sm" href="#/premises/${b.id}">${icon('edit')}Update</a></li>`).join('')}</ul></section>`);
+  return { title: 'My Dashboard', html };
+}
+
+function dashOfficer() {
+  const act = activeNotices().length;
+  const drafts = ANNOUNCEMENTS.filter(n => n.status === 'draft').length;
+  const fresh = CONCERNS.filter(c => c.status === 'received').length;
+  const high = concernGroups(CONCERNS.filter(c => c.status !== 'resolved')).filter(g => g.items.length >= 3).length;
+  const pend = ACCESS_REQUESTS.filter(r => r.status === 'pending');
+  const soon = activeNotices().filter(n => timing(n) === 'soon');
+  const html = head({ crumbs: [['Dashboard']], title: 'Dashboard', desc: 'Your work for today. Click a figure to go to it.' }) +
+  body(`<div class="grid g4">
+      ${statCard('#/manage', act, 'Active announcements', `${drafts} saved as draft`)}
+      ${statCard('#/concerns', fresh, 'New concern reports', 'Not yet looked at', fresh ? 'warn' : 'ok')}
+      ${statCard('#/concerns', high, 'High priority groups', '3 or more open reports of one type in one area', high ? 'alert' : 'ok')}
+      ${statCard('#/access', pend.length, 'Access requests to review', '', pend.length ? 'warn' : 'ok')}
+    </div>
+    <div class="section">
+      <section><h2>Access requests to review</h2>
+        <ul class="task-list">${pend.map(r => `<li><span class="grow"><strong>${esc(bizById(r.biz).name)}</strong><br><span class="small muted">${esc(r.type)} on ${esc(fmtDate(r.date))} &middot; ${esc(r.id)}</span></span><a class="btn btn-sm" href="#/access/${r.id}">Review</a></li>`).join('') || '<li>Nothing to review.</li>'}</ul></section>
+    </div>`);
+  return { title: 'Dashboard', html };
+}
+
+function dashAdmin() {
+  const pendAcc = PENDING_ACCOUNTS.filter(a => a.status === 'pending');
+  const outdated = ANNOUNCEMENTS.filter(n => n.status === 'published' && timing(n) === 'ended');
+  const openRep = CONCERNS.filter(c => c.status !== 'resolved');
+  const high = concernGroups(openRep).filter(g => g.items.length >= 3);
+  const closed = BUSINESSES.filter(b => b.status === 'closed');
+  const pendReq = ACCESS_REQUESTS.filter(r => r.status === 'pending');
+  const attention = [
+    ...pendAcc.map(a => [`Account waiting for approval: ${a.name} (${a.role === 'officer' ? 'Project Officer' : 'Business Owner'})`, '#/approvals', 'Review', 'amber']),
+    ...outdated.map(n => [`Outdated announcement still listed: ${n.no}, ${n.title}`, '#/moderate', 'Moderate', 'grey']),
+    ...high.map(g => [`High priority: ${g.items.length} open ${g.type} reports in ${areaName(g.area)}`, '#/concern-summary', 'View feedback summary', 'red']),
+    ...closed.map(b => [`Business temporarily closed: ${b.name}, ${areaName(b.area)}`, '#/business-summary', 'View summary', 'red'])
+  ];
+  const html = head({ crumbs: [['Overview Dashboard']], title: 'Overview Dashboard', desc: 'Key figures for the Mutiara Line works and what needs your attention.' }) +
+  body(`<div class="grid g4">
+      ${statCard('#/moderate', activeNotices().length, 'Active announcements', `${outdated.length} outdated`)}
+      ${statCard('#/concern-summary', openRep.length, 'Open concern reports', `${CONCERNS.length} in total`, openRep.length ? 'warn' : 'ok')}
+      ${statCard('#/business-summary', BUSINESSES.filter(b => b.status !== 'open').length, 'Businesses affected', `${closed.length} temporarily closed`, 'alert')}
+      ${statCard('#/approvals', pendAcc.length, 'Accounts to approve', `${pendReq.length} access requests pending with officers`, pendAcc.length ? 'warn' : 'ok')}
+    </div>
+    <section class="section"><h2>Needs your attention</h2>
+      <ul class="task-list">${attention.map(([t, href, lbl, tone]) => `<li><span class="badge tone-${tone}">${tone === 'red' ? 'Urgent' : 'To do'}</span><span class="grow">${esc(t)}</span><a class="btn btn-secondary btn-sm" href="${href}">${esc(lbl)}</a></li>`).join('') || '<li>Nothing needs your attention.</li>'}</ul></section>`);
+  return { title: 'Overview Dashboard', html };
+}
+
+/* ---------- Profile & notifications ---------- */
+function pageProfile() {
+  const u = user();
+  const html = head({ crumbs: [['My account'], ['My Profile']], title: 'My Profile', desc: 'Your contact details. We use these to send alerts and replies.' }) +
+  body(`<div class="two-col"><form class="form" id="pf-form" novalidate>
+      ${inputField({ id: 'pf-name', label: 'Full name', required: true, value: u.name })}
+      ${inputField({ id: 'pf-email', label: 'Email address', type: 'email', required: true, value: u.email })}
+      ${inputField({ id: 'pf-phone', label: 'Mobile number', type: 'tel', value: u.phone })}
+      <div class="form-actions"><button class="btn" type="submit">Save changes</button><button class="btn btn-secondary" type="button" id="pf-pw">${icon('mail')}Send me a link to change my password</button></div>
+    </form>
+    <aside class="panel"><h2>Account details</h2><dl class="dl">
+      <dt>Account type</dt><dd>${esc(ROLES[S.role])}</dd>
+      <dt>Member since</dt><dd>${esc(fmtDate(u.joined))}</dd>
+      ${u.officerId ? `<dt>Officer ID</dt><dd>${esc(u.officerId)}</dd>` : ''}
+      ${S.role === 'businessPending' ? `<dt>Premises</dt><dd>${esc(u.premisesName)}</dd>` : ''}
+    </dl></aside></div>`);
+  function after() {
+    $('#pf-pw').addEventListener('click', () => toast(`We have emailed a link to ${u.email}.`));
+    $('#pf-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const errs = [];
+      if (!val('pf-name')) errs.push({ id: 'pf-name', msg: 'Enter your full name.' });
+      if (!validEmail(val('pf-email'))) errs.push({ id: 'pf-email', msg: 'Enter an email address in the right format, like name@example.com.' });
+      if (!showErrors(e.currentTarget, errs)) return;
+      Object.assign(u, { name: val('pf-name'), email: val('pf-email'), phone: val('pf-phone') });
+      renderChrome();
+      toast('Your details have been saved.');
+    });
+  }
+  return { title: 'My Profile', html, after };
+}
+
+function pageNotifications() {
+  const list = NOTIFICATIONS[S.role] || [];
+  const html = head({ crumbs: [['My account'], ['Notifications']], title: 'Notifications', desc: 'Alerts about your areas, reports and requests.',
+    action: list.some(n => !n.read) ? `<button type="button" class="btn btn-secondary" id="mark-all">${icon('tick')}Mark all as read</button>` : '' }) +
+  body(list.length ? `<ul class="notif-list">${list.map(n => `<li class="${n.read ? '' : 'unread'}"><a href="${n.href}" data-n="${n.id}">
+      <span class="${n.read ? 'dot-read' : 'dot-unread'}" aria-hidden="true"></span>
+      <span style="flex:1"><span class="sr-only">${n.read ? '' : 'Unread: '}</span><strong>${esc(n.text)}</strong><br><span class="small muted">${esc(fmtDate(n.date))}</span></span>${icon('arrow')}</a></li>`).join('')}</ul>`
+    : '<p class="empty">You have no notifications.</p>');
+  function after() {
+    $$('[data-n]').forEach(a => a.addEventListener('click', () => { const n = list.find(x => x.id === a.dataset.n); if (n) n.read = true; }));
+    const b = $('#mark-all');
+    if (b) b.addEventListener('click', () => { list.forEach(n => { n.read = true; }); toast('All notifications marked as read.'); render(); });
+  }
+  return { title: 'Notifications', html, after };
+}
+
+/* ---------- Community: My Areas, My Reports ---------- */
+function pageMyAreas() {
+  const mine = MY_AREAS[S.role];
+  const html = head({ crumbs: [['My Areas']], title: 'My Areas', desc: 'Tick the areas you want alerts for. We will tell you about new closures and works there.' }) +
+  body(`<form class="form" id="ma-form">
+      <fieldset><legend>Areas <span class="muted" style="font-weight:400">(tick all that apply)</span></legend>
+      ${AREAS.map(a => { const sts = STATIONS.filter(s => s.area === a.id).map(s => s.name).join(' and ');
+        const n = activeNotices().filter(x => x.area === a.id).length;
+        return `<label class="choice choice-card"><input type="checkbox" name="area" value="${a.id}" ${mine.includes(a.id) ? 'checked' : ''}>
+          <span><strong>${esc(a.name)}</strong><br><span class="small muted">${esc(sts)} station${sts.includes(' and ') ? 's' : ''} &middot; ${n} active ${n === 1 ? 'notice' : 'notices'}</span></span></label>`; }).join('')}
+      </fieldset>
+      <fieldset><legend>Send alerts by</legend>
+        <label class="choice"><input type="checkbox" id="ma-email" checked> Email to ${esc(user().email)}</label>
+        <label class="choice"><input type="checkbox" id="ma-sms"> SMS to ${esc(user().phone)}</label>
+      </fieldset>
+      <div class="form-actions"><button class="btn" type="submit">Save my areas</button><a class="btn btn-secondary" href="#/dashboard">Cancel</a></div>
+    </form>`);
+  function after() {
+    $('#ma-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const picked = $$('input[name=area]:checked').map(i => i.value);
+      MY_AREAS[S.role].splice(0, MY_AREAS[S.role].length, ...picked);
+      toast(picked.length ? `Saved. You will get alerts for ${picked.map(areaName).join(', ')}.` : 'Saved. You will not get any area alerts.');
+    });
+  }
+  return { title: 'My Areas', html, after };
+}
+
+function pageMyReports() {
+  const list = myReports().slice().sort((a, b) => b.date.localeCompare(a.date));
+  const html = head({ crumbs: [['Your Tickets']], title: 'Your Tickets', desc: 'Problems you have reported, where each one is up to, and our replies.',
+    action: `<a class="btn" href="#/report">${icon('plus')}Report a new problem</a>` }) +
+  body(list.length ? `<div class="stack">${list.map(r => `<article class="card">
+      <div class="section-head" style="margin-bottom:6px"><h2 style="font-size:1.15rem">${esc(r.type)}: ${esc(r.location)}</h2>${badge(REPORT_STATUS[r.status])}</div>
+      <p class="small muted" style="margin:0 0 8px">Reference ${esc(r.ref)} &middot; sent ${esc(fmtDate(r.date))} &middot; ${esc(areaName(r.area))}</p>
+      <p style="margin:0">${esc(r.desc)}</p>${replyThread(r.replies)}</article>`).join('')}</div>`
+    : `<p class="empty">You have no tickets yet. <a href="#/report">Report a problem</a></p>`);
+  return { title: 'Your Tickets', html };
+}
+
+/* ---------- Report a Problem (5 steps) ---------- */
+function pageReport() {
+  S.report = { step: 1, type: '', desc: '', when: '', station: '', lat: null, lng: null, landmark: '', photos: [], email: '' };
+  const html = head({ crumbs: [['Report a Problem']], title: 'Report a problem', desc: 'Tell us about noise, dust, blocked access, unsafe walkways or other problems from the works. It takes about 3 minutes.' }) +
+    body('<div id="rp" class="form" style="max-width:760px"></div>');
+  return { title: 'Report a Problem', html, after: () => reportStep() };
+}
+const RP_STEPS = ['Type of problem', 'Description', 'Location', 'Photos or video', 'Check and send'];
+function mediaThumb(p) { return p.video ? `<video src="${p.url}" controls muted aria-label="Video: ${esc(p.name)}"></video>` : `<img src="${p.url}" alt="Photo: ${esc(p.name)}">`; }
+function reportStep(focus) {
+  cleanupMaps();
+  const R = S.report, el = $('#rp');
+  const prog = `<div class="progress"><p style="margin:0 0 6px"><strong>Step ${R.step} of 5:</strong> ${RP_STEPS[R.step - 1]}</p>
+    <div class="progress-bar" role="progressbar" aria-label="Progress" aria-valuemin="1" aria-valuemax="5" aria-valuenow="${R.step}"><span style="width:${R.step * 20}%"></span></div></div>`;
+  const nav = (next = 'Continue') => `<div class="form-actions">${R.step > 1 ? `<button type="button" class="btn btn-secondary" id="rp-back">${icon('back')}Back</button>` : ''}<button type="submit" class="btn">${esc(next)} ${R.step < 5 ? icon('arrow') : ''}</button></div>`;
+  let inner = '';
+  if (R.step === 1) {
+    inner = `<fieldset><legend>What kind of problem is it?</legend>
+      ${CONCERN_TYPES.map((t, i) => `<label class="choice choice-card"><input type="radio" name="rp-type" ${i === 0 ? 'id="rp-type"' : ''} value="${esc(t)}" ${R.type === t ? 'checked' : ''}><span><strong>${esc(t)}</strong></span></label>`).join('')}</fieldset>`;
+  } else if (R.step === 2) {
+    inner = `${textareaField({ id: 'rp-desc', label: 'What is the problem?', required: true, value: R.desc })}
+      ${inputField({ id: 'rp-when', label: 'When did it happen?', value: R.when })}`;
+  } else if (R.step === 3) {
+    inner = `<div class="field"><span class="label">Where is the problem?</span>
+      <span class="hint">Click the map to place a pin.</span>
+      <div class="map-box"><div id="rp-map" class="map map-md" role="region" aria-label="Map: click to mark the location"></div>${mapKey({ notices: false })}</div>
+      <p class="small" id="rp-pinmsg" aria-live="polite" style="margin-top:8px">${R.lat ? `Pin placed near ${esc(nearestStation(R.lat, R.lng).name)} station.` : 'No pin placed yet.'}</p></div>
+      ${selectField({ id: 'rp-station', label: 'Or choose the nearest station', options: STATIONS.map(s => [s.id, `${s.name} (${areaName(s.area)})`]), value: R.station, placeholder: 'Choose a station' })}
+      ${inputField({ id: 'rp-landmark', label: 'Street name or landmark', value: R.landmark })}`;
+  } else if (R.step === 4) {
+    inner = `<div class="field"><label for="rp-photos">Add photos or video</label><span class="hint">Optional. Up to 3 files.</span>
+      <input type="file" id="rp-photos" accept="image/*,video/*" multiple>
+      <div class="thumbs" id="rp-thumbs">${R.photos.map(mediaThumb).join('')}</div>
+      <p class="small muted" id="rp-photo-msg">${R.photos.length ? `${R.photos.length} file${R.photos.length > 1 ? 's' : ''} added.` : 'No photos or videos added.'}</p></div>`;
+  } else if (R.step === 5) {
+    const st = R.station ? station(R.station) : nearestStation(R.lat, R.lng);
+    inner = `<h2>Check your report</h2>
+      <dl class="dl panel" style="margin-bottom:24px">
+        <dt>Type of problem</dt><dd>${esc(R.type)} <button type="button" class="link-btn" data-goto="1">Change</button></dd>
+        <dt>Description</dt><dd>${esc(R.desc)}${R.when ? `<br><span class="muted">When: ${esc(R.when)}</span>` : ''} <button type="button" class="link-btn" data-goto="2">Change</button></dd>
+        <dt>Location</dt><dd>${R.lat ? 'Pin on map, ' : ''}near ${esc(st.name)} station (${esc(areaName(st.area))})${R.landmark ? `<br>${esc(R.landmark)}` : ''} <button type="button" class="link-btn" data-goto="3">Change</button></dd>
+        <dt>Photos or video</dt><dd>${R.photos.length ? `${R.photos.length} added` : 'None'} <button type="button" class="link-btn" data-goto="4">Change</button></dd>
+      </dl>
+      ${loggedIn() ? `<p>We will send updates to <strong>${esc(user().email)}</strong> and show them in Your Tickets.</p>`
+        : inputField({ id: 'rp-email', label: 'Email for updates (optional)', type: 'email', value: R.email })}`;
+  }
+  el.innerHTML = `${prog}<form id="rp-form" novalidate>${inner}${nav(R.step === 5 ? 'Send report' : 'Continue')}</form>`;
+  const form = $('#rp-form');
+  if ($('#rp-back')) $('#rp-back').addEventListener('click', () => { R.step--; reportStep(true); });
+  $$('[data-goto]').forEach(b => b.addEventListener('click', () => { R.step = +b.dataset.goto; reportStep(true); }));
+
+  if (R.step === 3) {
+    const m = makeMap('rp-map');
+    drawLine(m);
+    let mk = R.lat ? L.marker([R.lat, R.lng], { icon: pointIcon() }).addTo(m) : null;
+    m.on('click', e => {
+      R.lat = e.latlng.lat; R.lng = e.latlng.lng;
+      if (mk) mk.setLatLng(e.latlng); else mk = L.marker(e.latlng, { icon: pointIcon() }).addTo(m);
+      const ns = nearestStation(R.lat, R.lng);
+      $('#rp-pinmsg').textContent = `Pin placed near ${ns.name} station.`;
+      if (!$('#rp-station').value) $('#rp-station').value = ns.id;
+    });
+  }
+  if (R.step === 4) {
+    $('#rp-photos').addEventListener('change', e => {
+      const files = [...e.target.files].filter(f => f.type.startsWith('image/') || f.type.startsWith('video/'));
+      R.photos = [...R.photos, ...files.map(f => ({ name: f.name, url: URL.createObjectURL(f), video: f.type.startsWith('video/') }))].slice(0, 3);
+      $('#rp-thumbs').innerHTML = R.photos.map(mediaThumb).join('');
+      $('#rp-photo-msg').textContent = `${R.photos.length} file${R.photos.length > 1 ? 's' : ''} added.${files.length + R.photos.length > 3 ? ' Only the first 3 are kept.' : ''}`;
+    });
+  }
+
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const errs = [];
+    if (R.step === 1) { const c = $('input[name=rp-type]:checked'); if (!c) errs.push({ id: 'rp-type', msg: 'Choose the kind of problem.' }); else R.type = c.value; }
+    if (R.step === 2) { R.desc = val('rp-desc'); R.when = val('rp-when'); if (R.desc.length < 10) errs.push({ id: 'rp-desc', msg: R.desc ? 'Tell us a little more, at least 10 letters.' : 'Describe the problem.' }); }
+    if (R.step === 3) { R.station = val('rp-station'); R.landmark = val('rp-landmark'); if (!R.station && !R.lat) errs.push({ id: 'rp-station', msg: 'Place a pin on the map or choose the nearest station.' }); }
+    if (R.step === 5 && !loggedIn()) { R.email = val('rp-email'); if (R.email && !validEmail(R.email)) errs.push({ id: 'rp-email', msg: 'Enter an email address in the right format, or leave it blank.' }); }
+    if (!showErrors(form, errs)) return;
+    if (R.step < 5) { R.step++; reportStep(true); return; }
+    // Send
+    const st = R.station ? station(R.station) : nearestStation(R.lat, R.lng);
+    const next = Math.max(...CONCERNS.map(c => +c.ref.slice(-4))) + 1;
+    const ref = `FP-CR-26-${String(next).padStart(4, '0')}`;
+    CONCERNS.push({ ref, type: R.type, area: st.area, station: st.id, location: R.landmark || `Near ${st.name} station`, date: DEMO_TODAY, status: 'received',
+      reporter: loggedIn() ? user().id : 'guest', desc: R.desc + (R.when ? ` (When: ${R.when})` : ''), replies: [], photos: R.photos.length });
+    notify('officer', `New concern report ${ref} (${R.type}, ${areaName(st.area)}).`, '#/concerns');
+    cleanupMaps();
+    el.innerHTML = `<div class="progress"><div class="progress-bar"><span style="width:100%"></span></div></div>
+      <div class="ref-box" tabindex="-1" id="rp-done">${icon('check')}<h2 style="margin:8px 0 0">Report sent</h2><p style="margin:4px 0 0">Your reference number is</p>
+        <span class="ref">${ref}</span><p>Keep this number. We aim to reply within 3 working days.</p></div>
+      <h2 style="margin-top:28px">What happens next</h2>
+      <ol><li>A project officer reads your report and checks the site.</li><li>We reply ${loggedIn() ? 'in Your Tickets and by email' : R.email ? `by email to ${esc(R.email)}` : 'if you call the hotline with your reference number'}.</li><li>The report is marked Resolved when the problem is fixed.</li></ol>
+      <div class="btn-row">${loggedIn() ? `<a class="btn" href="#/tickets">${icon('list')}View your tickets</a>` : ''}<a class="btn btn-secondary" href="#/">${icon('map')}Back to the live map</a><button type="button" class="btn btn-secondary" id="rp-again">Report another problem</button></div>`;
+    $('#rp-done').focus();
+    $('#rp-again').addEventListener('click', () => { S.report = { step: 1, type: '', desc: '', when: '', station: '', lat: null, lng: null, landmark: '', photos: [], email: '' }; reportStep(true); });
+  });
+  if (focus) { const p = $('.progress p', el); if (p) { p.tabIndex = -1; p.focus(); } }
+}
+
+/* ---------- Business owner ---------- */
+function pagePremises() {
+  const mine = myBiz();
+  const html = head({ crumbs: [['My Premises']], title: 'My Premises', desc: 'Keep your status, access route and parking up to date so customers can find you.',
+    action: `<a class="btn" href="#/premises/new">${icon('plus')}Add another premises</a>` }) +
+  body(`<div class="grid g2">${mine.map(b => `<article class="card biz-card">
+      <div>${badge(BIZ_STATUS[b.status])}</div><h3><a href="#/business/${b.id}">${esc(b.name)}</a></h3>
+      <div class="meta">${esc(b.address)}</div><p class="note">${esc(b.note)}</p>
+      <div class="btn-row card-foot"><a class="btn" href="#/premises/${b.id}">${icon('edit')}Update status and access</a><a class="btn btn-secondary" href="#/business/${b.id}">See directory page</a></div></article>`).join('')}
+      <a class="card action-card" href="#/premises/new" style="border-style:dashed;border-top:4px solid var(--line);align-items:center;justify-content:center;text-align:center">${icon('plus')}<strong>Add another premises</strong><span>List another shop or branch.</span></a></div>`);
+  return { title: 'My Premises', html };
+}
+
+function pagePremisesEdit(id) {
+  const isNew = !id;
+  const b = isNew ? { id: '', name: '', category: '', area: '', station: '', address: '', status: 'open', note: 'Open as usual.', howToGet: '', parking: '', hours: '', phone: '' } : bizById(id);
+  if (!b || (!isNew && b.owner !== USERS.business.id)) return pageNotFound();
+  const opts = [['open', 'Open', 'Customers can come in as usual.'], ['limited', 'Limited Access', 'Open, but the way in has changed.'], ['closed', 'Temporarily Closed', 'Not open to customers for now.']];
+  const html = head({ crumbs: [['My Premises', '#/premises'], [isNew ? 'Add premises' : 'Update premises']], title: isNew ? 'Add another premises' : `Update ${b.name}`, desc: 'Changes show in the Open for Business directory straight away.' }) +
+  body(`<div class="two-col"><form class="form" id="pe-form" novalidate>
+      ${isNew ? `${inputField({ id: 'pe-name', label: 'Business name', required: true })}
+        ${inputField({ id: 'pe-cat', label: 'Type of business', required: true })}
+        ${inputField({ id: 'pe-addr', label: 'Address', required: true })}
+        ${selectField({ id: 'pe-station', label: 'Nearest station', options: STATIONS.map(s => [s.id, s.name]), required: true })}
+        ${inputField({ id: 'pe-hours', label: 'Opening hours' })}` : ''}
+      <fieldset><legend>Status</legend><div class="big-options">
+        ${opts.map(([k, l, d]) => `<label class="big-option tone-${BIZ_STATUS[k].tone}"><input type="radio" name="pe-status" value="${k}" ${b.status === k ? 'checked' : ''}>${icon(BIZ_STATUS[k].icon)}<span><strong>${l}</strong><span class="muted" style="color:var(--ink)">${d}</span></span></label>`).join('')}
+      </div></fieldset>
+      ${textareaField({ id: 'pe-note', label: 'Message to customers', required: true, value: b.note, rows: 3 })}
+      ${textareaField({ id: 'pe-route', label: 'Access route: how to get to you', value: b.howToGet, rows: 4 })}
+      ${textareaField({ id: 'pe-park', label: 'Parking', value: b.parking, rows: 2 })}
+      <div class="form-actions"><button class="btn" type="submit">${isNew ? 'Add premises' : 'Save and publish'}</button><a class="btn btn-secondary" href="#/premises">Cancel</a></div>
+    </form>
+    <aside><h2>Preview</h2><p class="small muted">This is how your card will look in the directory.</p><div id="pe-preview"></div></aside></div>`);
+  function after() {
+    const read = () => ({ ...b,
+      name: isNew ? (val('pe-name') || 'Your business name') : b.name,
+      category: isNew ? (val('pe-cat') || 'Type of business') : b.category,
+      station: isNew ? (val('pe-station') || 'komtar') : b.station,
+      area: isNew ? (station(val('pe-station') || 'komtar').area) : b.area,
+      status: ($('input[name=pe-status]:checked') || {}).value || b.status,
+      note: val('pe-note') || 'Your message to customers', howToGet: val('pe-route'), parking: val('pe-park') });
+    const preview = () => {
+      const p = read();
+      $('#pe-preview').innerHTML = bizCard(p).replace(/href="[^"]*"/g, 'href="#/premises" tabindex="-1" aria-hidden="true"') +
+        `<div class="panel small" style="margin-top:12px"><strong>How to get there:</strong> ${esc(p.howToGet || '-')}<br><strong>Parking:</strong> ${esc(p.parking || '-')}</div>`;
+    };
+    $('#pe-form').addEventListener('input', preview);
+    $('#pe-form').addEventListener('change', preview);
+    preview();
+    $('#pe-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const errs = [];
+      if (isNew) {
+        if (!val('pe-name')) errs.push({ id: 'pe-name', msg: 'Enter the business name.' });
+        if (!val('pe-cat')) errs.push({ id: 'pe-cat', msg: 'Enter the type of business.' });
+        if (!val('pe-addr')) errs.push({ id: 'pe-addr', msg: 'Enter the address.' });
+        if (!val('pe-station')) errs.push({ id: 'pe-station', msg: 'Choose the nearest station.' });
+      }
+      if (!val('pe-note')) errs.push({ id: 'pe-note', msg: 'Enter a short message for customers.' });
+      if (!showErrors(e.currentTarget, errs)) return;
+      const p = read();
+      if (isNew) {
+        const st = station(p.station);
+        const nb = { ...p, id: 'b' + Date.now(), owner: USERS.business.id, address: val('pe-addr'), hours: val('pe-hours') || 'Please call for opening hours',
+          phone: USERS.business.phone, lat: st.lat + (Math.random() - .5) * .004, lng: st.lng + (Math.random() - .5) * .004 };
+        BUSINESSES.push(nb);
+        toast(`${nb.name} has been added to the directory.`);
+      } else {
+        Object.assign(b, { status: p.status, note: p.note, howToGet: p.howToGet, parking: p.parking });
+        toast(`${b.name} has been updated. Customers will see the change now.`);
+      }
+      go('#/premises');
+    });
+  }
+  return { title: isNew ? 'Add premises' : 'Update premises', html, after };
+}
+
+function pageAccess() {
+  if (S.role === 'officer') return accessOfficer();
+  const list = ACCESS_REQUESTS.filter(r => r.owner === USERS.business.id).sort((a, b) => b.submitted.localeCompare(a.submitted));
+  const html = head({ crumbs: [['Access Requests']], title: 'Access Requests', desc: 'Ask the project team for delivery windows, temporary signage or a safe walkway to your premises.',
+    action: `<a class="btn" href="#/access/new">${icon('plus')}New request</a>` }) +
+  body(list.length ? `<div class="stack">${list.map(r => `<article class="card">
+      <div class="section-head" style="margin-bottom:6px"><h2 style="font-size:1.15rem">${esc(r.type)} for ${esc(bizById(r.biz).name)}</h2>${badge(REQ_STATUS[r.status])}</div>
+      <p class="small muted" style="margin:0 0 8px">${esc(r.id)} &middot; for ${esc(fmtDate(r.date))}, ${esc(r.time)} &middot; sent ${esc(fmtDate(r.submitted))}</p>
+      <p style="margin:0">${esc(r.details)}</p>
+      ${r.remarks ? `<div class="callout ${r.status === 'approved' ? 'success' : 'danger'}" style="margin:12px 0 0"><strong>Reply from the project office</strong><p style="margin:4px 0 0">${esc(r.remarks)}</p></div>` : '<p class="muted small" style="margin:8px 0 0">Waiting for review. We usually reply within 2 working days.</p>'}
+    </article>`).join('')}</div>` : '<p class="empty">You have not made any requests.</p>');
+  return { title: 'Access Requests', html };
+}
+
+function pageAccessNew() {
+  const mine = myBiz();
+  const html = head({ crumbs: [['Access Requests', '#/access'], ['New request']], title: 'New access request', desc: 'Tell us what you need and when. A project officer will reply.' }) +
+  body(`<form class="form" id="ar-form" novalidate>
+      ${selectField({ id: 'ar-biz', label: 'Premises', options: mine.map(b => [b.id, b.name]), required: true, value: mine.length === 1 ? mine[0].id : '' })}
+      <fieldset><legend>Type of request</legend>
+        ${ACCESS_TYPES.map((t, i) => `<label class="choice choice-card"><input type="radio" name="ar-type" ${i === 0 ? 'id="ar-type"' : ''} value="${t}"><span><strong>${t}</strong><br><span class="small muted">${['A time for a lorry or van to load or unload.', 'A sign on the hoarding to guide customers.', 'A protected path for customers to reach you.', 'Anything else you need.'][i]}</span></span></label>`).join('')}
+      </fieldset>
+      ${inputField({ id: 'ar-date', label: 'Date needed', type: 'date', required: true, attrs: `min="${DEMO_TODAY}"` })}
+      <div class="grid g2" style="gap:16px">${inputField({ id: 'ar-from', label: 'From', type: 'time', required: true })}${inputField({ id: 'ar-to', label: 'To', type: 'time', required: true })}</div>
+      ${textareaField({ id: 'ar-details', label: 'Details', required: true })}
+      <div class="form-actions"><button class="btn" type="submit">Send request</button><a class="btn btn-secondary" href="#/access">Cancel</a></div>
+    </form>`);
+  function after() {
+    $('#ar-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const type = ($('input[name=ar-type]:checked') || {}).value, errs = [];
+      if (!val('ar-biz')) errs.push({ id: 'ar-biz', msg: 'Choose the premises.' });
+      if (!type) errs.push({ id: 'ar-type', msg: 'Choose the type of request.' });
+      if (!val('ar-date')) errs.push({ id: 'ar-date', msg: 'Enter the date you need it.' });
+      else if (val('ar-date') < DEMO_TODAY) errs.push({ id: 'ar-date', msg: 'The date must be today or later.' });
+      if (!val('ar-from')) errs.push({ id: 'ar-from', msg: 'Enter the start time.' });
+      if (!val('ar-to')) errs.push({ id: 'ar-to', msg: 'Enter the end time.' });
+      else if (val('ar-from') && val('ar-to') <= val('ar-from')) errs.push({ id: 'ar-to', msg: 'The end time must be after the start time.' });
+      if (!val('ar-details')) errs.push({ id: 'ar-details', msg: 'Tell us the details of your request.' });
+      if (!showErrors(e.currentTarget, errs)) return;
+      const t = v => fmtTime(`2000-01-01T${v}`);
+      const num = Math.max(...ACCESS_REQUESTS.map(r => +r.id.slice(-4))) + 1;
+      const r = { id: `FP-AR-26-${String(num).padStart(4, '0')}`, biz: val('ar-biz'), owner: USERS.business.id, ownerName: USERS.business.name, type, date: val('ar-date'),
+        time: `${t(val('ar-from'))} to ${t(val('ar-to'))}`, details: val('ar-details'), submitted: DEMO_TODAY, status: 'pending', remarks: '' };
+      ACCESS_REQUESTS.unshift(r);
+      notify('officer', `New access request ${r.id} from ${bizById(r.biz).name}.`, `#/access/${r.id}`);
+      toast(`Request ${r.id} sent. We will reply within 2 working days.`);
+      go('#/access');
+    });
+  }
+  return { title: 'New access request', html, after };
+}
+
+function pageAccountStatus() {
+  const u = USERS.businessPending;
+  const acc = PENDING_ACCOUNTS.find(a => a.email === u.email);
+  const st = acc ? acc.status : 'pending';
+  const steps = [
+    ['done', 'Registration received', `We received your registration on ${fmtDate(u.joined)}.`],
+    [st === 'pending' ? 'now' : 'done', 'Checking your business details', st === 'pending' ? 'An authority officer is checking that you own or run this premises. This usually takes 2 to 3 working days.' : 'Your details have been checked.'],
+    [st === 'approved' ? 'done' : st === 'rejected' ? 'now' : '', st === 'rejected' ? 'Account not approved' : 'Account approved', st === 'approved' ? 'Your account is ready. You can now update your premises.' : st === 'rejected' ? `Reason: ${acc.reason || 'Details could not be confirmed.'} Call ${HOTLINE} for help.` : 'You will get an email when your account is approved.']
+  ];
+  const html = head({ crumbs: [['Account Status']], title: 'Account Status', desc: 'Your business owner account is being checked.' }) +
+  body(`<div class="two-col"><div>
+      <ol class="timeline">${steps.map(([c, t, d], i) => `<li class="${c}"><span class="tl-icon">${c === 'done' ? icon('tick') : c === 'now' ? icon('clock') : i + 1}</span>
+        <h3>${esc(t)}</h3><p class="muted" style="margin:0">${c === 'done' ? '<span class="sr-only">Done. </span>' : c === 'now' ? '<span class="sr-only">In progress. </span>' : '<span class="sr-only">Not started. </span>'}${esc(d)}</p></li>`).join('')}</ol>
+      ${st === 'approved' ? `<button type="button" class="btn btn-success" id="as-go">${icon('check')}Continue to my business account</button>` : ''}
+    </div>
+    <aside class="panel"><h2>Your registration</h2><dl class="dl"><dt>Name</dt><dd>${esc(u.name)}</dd><dt>Email</dt><dd>${esc(u.email)}</dd><dt>Premises</dt><dd>${esc(u.premisesName)}</dd></dl>
+      <hr class="divider"><h3>While you wait</h3><p>You can still use the live map, announcements and the business directory.</p><a class="btn btn-secondary btn-block" href="#/directory">${icon('store')}Business directory</a></aside></div>`);
+  function after() { const b = $('#as-go'); if (b) b.addEventListener('click', () => signIn('business')); }
+  return { title: 'Account Status', html, after };
+}
+
+/* ---------- Project officer ---------- */
+function noticeStatusBadge(n) {
+  if (n.status === 'draft') return badge({ tone: 'grey', icon: 'edit', label: 'Draft' });
+  if (n.status === 'removed') return badge({ tone: 'red', icon: 'stop', label: 'Removed' });
+  if (timing(n) === 'ended') return badge({ tone: 'grey', icon: 'clock', label: 'Outdated' });
+  return badge({ tone: 'green', icon: 'check', label: 'Published' });
+}
+
+function pageManage() {
+  const list = ANNOUNCEMENTS.slice().sort((a, b) => (a.status === 'draft' ? -1 : 0) - (b.status === 'draft' ? -1 : 0) || b.updated.localeCompare(a.updated));
+  const html = head({ crumbs: [['Manage Announcements']], title: 'Manage Announcements', desc: 'Create, edit and publish notices about road closures and works.',
+    action: `<a class="btn" href="#/manage/new">${icon('plus')}New announcement</a>` }) +
+  body(`<div class="table-wrap"><table class="table"><caption class="sr-only">All announcements</caption>
+    <thead><tr><th>Notice no.</th><th>Title</th><th>Type</th><th>Area</th><th>Dates</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>${list.map(n => `<tr class="${timing(n) === 'ended' || n.status === 'removed' ? 'is-outdated' : ''}"><td>${esc(n.no)}</td><td><a href="#/notice/${n.id}">${esc(n.title)}</a><br><span class="small muted">Updated ${esc(fmtDateTime(n.updated))}</span></td>
+      <td>${typeBadge(n.type)}</td><td>${esc(areaName(n.area))}</td><td>${esc(fmtDate(n.start))}<br>to ${esc(fmtDate(n.end))}</td><td>${noticeStatusBadge(n)}</td>
+      <td>${n.status === 'removed' ? '<span class="small muted">Removed by admin</span>' : `<a class="btn btn-secondary btn-sm" href="#/manage/${n.id}">${icon('edit')}Edit</a>`}</td></tr>`).join('')}</tbody></table></div>`);
+  return { title: 'Manage Announcements', html };
+}
+
+function pageManageEdit(id) {
+  const isNew = !id;
+  const n = isNew ? { title: '', type: '', area: '', station: '', location: '', start: '', end: '', hours: '', summary: '', details: '', altRoute: '', lat: null, lng: null, attachments: [], status: 'draft' } : noticeById(id);
+  if (!n) return pageNotFound();
+  let files = n.attachments.slice();
+  const html = head({ crumbs: [['Manage Announcements', '#/manage'], [isNew ? 'New announcement' : 'Edit announcement']], title: isNew ? 'New announcement' : 'Edit announcement',
+    desc: isNew ? 'Fill in every section. Save as draft if you are not ready to publish.' : `${n.no} - ${n.title}` }) +
+  body(`<form class="form" id="me-form" novalidate style="max-width:820px">
+      ${inputField({ id: 'me-title', label: 'Title', required: true, value: n.title })}
+      ${selectField({ id: 'me-type', label: 'Type', options: Object.entries(NOTICE_TYPES).map(([k, t]) => [k, t.label]), required: true, value: n.type })}
+      <div class="grid g2" style="gap:0 16px">
+        ${selectField({ id: 'me-area', label: 'Area', options: AREAS.map(a => [a.id, a.name]), required: true, value: n.area })}
+        ${selectField({ id: 'me-station', label: 'Nearest station', options: STATIONS.map(s => [s.id, s.name]), required: true, value: n.station })}</div>
+      ${inputField({ id: 'me-loc', label: 'Location', required: true, value: n.location })}
+      <div class="grid g2" style="gap:0 16px">
+        ${inputField({ id: 'me-start', label: 'Start date', type: 'date', required: true, value: n.start })}
+        ${inputField({ id: 'me-end', label: 'End date', type: 'date', required: true, value: n.end })}</div>
+      ${inputField({ id: 'me-hours', label: 'Working hours', required: true, value: n.hours })}
+      ${textareaField({ id: 'me-summary', label: 'Short summary', required: true, value: n.summary, rows: 2 })}
+      ${textareaField({ id: 'me-details', label: 'Description: what is happening', required: true, value: n.details })}
+      ${textareaField({ id: 'me-alt', label: 'Alternative route', required: true, value: n.altRoute, rows: 3 })}
+      <div class="field"><span class="label" id="me-pin-label">Map pin</span><span class="hint">Click the map where the works are.</span>
+        <div class="map-box"><div id="me-map" class="map map-md" role="region" aria-labelledby="me-pin-label"></div></div>
+        <input type="text" id="me-pin" readonly aria-label="Pin position" value="${n.lat ? `${n.lat.toFixed(5)}, ${n.lng.toFixed(5)}` : ''}" placeholder="No pin placed yet" style="margin-top:8px"></div>
+      <div class="field"><label for="me-files">Attachments</label>
+        <input type="file" id="me-files" multiple accept=".pdf,image/*"><ul class="file-list" id="me-filelist"></ul></div>
+      <div class="form-actions"><button class="btn" type="submit" value="publish">${icon('megaphone')}Publish</button><button class="btn btn-secondary" type="submit" value="draft">Save as draft</button><a class="btn btn-secondary" href="#/manage">Cancel</a></div>
+    </form>`);
+  function after() {
+    let lat = n.lat, lng = n.lng;
+    const m = makeMap('me-map', lat ? { center: [lat, lng], zoom: 15 } : {});
+    drawLine(m);
+    let mk = lat ? L.marker([lat, lng], { icon: pointIcon() }).addTo(m) : null;
+    m.on('click', e => {
+      lat = e.latlng.lat; lng = e.latlng.lng;
+      if (mk) mk.setLatLng(e.latlng); else mk = L.marker(e.latlng, { icon: pointIcon() }).addTo(m);
+      $('#me-pin').value = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      const ns = nearestStation(lat, lng);
+      if (!val('me-station')) $('#me-station').value = ns.id;
+      if (!val('me-area')) $('#me-area').value = ns.area;
+    });
+    const drawFiles = () => {
+      $('#me-filelist').innerHTML = files.map((f, i) => `<li>${icon('clip')}<span style="flex:1">${esc(f.name)} <span class="small muted">(${esc(f.size)})</span></span><button type="button" class="btn btn-secondary btn-sm" data-rm="${i}">${icon('trash')}Remove</button></li>`).join('');
+      $$('[data-rm]').forEach(b => b.addEventListener('click', () => { files.splice(+b.dataset.rm, 1); drawFiles(); }));
+    };
+    drawFiles();
+    $('#me-files').addEventListener('change', e => {
+      [...e.target.files].forEach(f => files.push({ name: f.name, size: f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1e3)) + ' KB' }));
+      e.target.value = ''; drawFiles();
+    });
+    $('#me-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const mode = e.submitter ? e.submitter.value : 'publish';
+      const errs = [];
+      if (!val('me-title')) errs.push({ id: 'me-title', msg: 'Enter a title.' });
+      if (mode === 'publish') {
+        [['me-type', 'Choose the type of notice.'], ['me-area', 'Choose the area.'], ['me-station', 'Choose the nearest station.'], ['me-loc', 'Enter the location.'],
+         ['me-start', 'Enter the start date.'], ['me-end', 'Enter the end date.'], ['me-hours', 'Enter the working hours.'], ['me-summary', 'Enter a short summary.'],
+         ['me-details', 'Describe what is happening.'], ['me-alt', 'Enter the alternative route, or write "No change to traffic".']].forEach(([id, msg]) => { if (!val(id)) errs.push({ id, msg }); });
+        if (val('me-start') && val('me-end') && val('me-end') < val('me-start')) errs.push({ id: 'me-end', msg: 'The end date must be on or after the start date.' });
+        if (!lat) errs.push({ id: 'me-pin', msg: 'Click the map to place the pin.' });
+      }
+      if (!showErrors(e.currentTarget, errs)) return;
+      const st = station(val('me-station') || 'komtar');
+      const data = { title: val('me-title'), type: val('me-type') || 'schedule', area: val('me-area') || st.area, station: st.id, location: val('me-loc'),
+        start: val('me-start') || DEMO_TODAY, end: val('me-end') || val('me-start') || DEMO_TODAY, hours: val('me-hours'), summary: val('me-summary'),
+        details: val('me-details'), altRoute: val('me-alt'), lat: lat || st.lat, lng: lng || st.lng, attachments: files, status: mode === 'publish' ? 'published' : 'draft', updated: nowStamp() };
+      if (isNew) {
+        const num = Math.max(...ANNOUNCEMENTS.map(a => +a.no.slice(-4))) + 1;
+        ANNOUNCEMENTS.push({ ...data, id: 'an-' + String(num).padStart(4, '0'), no: `FP/AN/2026/${String(num).padStart(4, '0')}` });
+      } else Object.assign(n, data);
+      toast(mode === 'publish' ? `Published. "${data.title}" is now on the live map.` : `Saved as draft. It is not shown to the public yet.`);
+      go('#/manage');
+    });
+  }
+  return { title: isNew ? 'New announcement' : 'Edit announcement', html, after };
+}
+
+function pageConcerns() {
+  const html = head({ crumbs: [['Concern Reports']], title: 'Concern Reports', desc: 'Reports from the public, grouped by type and area. The biggest groups are shown first.' }) +
+  body(`<div class="toolbar">
+      ${selectField({ id: 'cr-area', label: 'Area', options: AREAS.map(a => [a.id, a.name]), placeholder: 'All areas' })}
+      ${selectField({ id: 'cr-status', label: 'Status', options: Object.entries(REPORT_STATUS).map(([k, s]) => [k, s.label]), placeholder: 'Any status' })}
+    </div><div id="cr-groups" class="stack"></div>`);
+  function after() {
+    function draw() {
+      const area = val('cr-area'), status = val('cr-status');
+      const groups = concernGroups(CONCERNS.filter(c => (!area || c.area === area) && (!status || c.status === status)));
+      $('#cr-groups').innerHTML = groups.length ? groups.map(g => `<section class="card">
+        <div class="section-head" style="margin-bottom:12px"><h2 style="font-size:1.2rem">${esc(g.type)} in ${esc(areaName(g.area))} <span class="muted" style="font-weight:400">(${g.items.length} ${g.items.length === 1 ? 'report' : 'reports'})</span></h2>
+          ${g.items.length >= 3 ? badge({ tone: 'red', icon: 'warn', label: 'High priority' }) : ''}</div>
+        <ul class="task-list">${g.items.sort((a, b) => b.date.localeCompare(a.date)).map(c => `<li style="align-items:flex-start">
+          <span class="grow"><strong>${esc(c.ref)}</strong> &middot; ${esc(fmtDate(c.date))} &middot; ${esc(c.location)}<br>${esc(c.desc)}${c.photos ? `<br><span class="small muted">${icon('camera')} ${c.photos} photo or video file(s) attached</span>` : ''}
+            <details style="margin-top:8px"><summary class="small" style="cursor:pointer;color:var(--info)">Reply to the reporter (${c.replies.length} so far)</summary>
+              <div class="field" style="margin:8px 0"><label for="rep-${c.ref}" class="sr-only">Reply</label><textarea id="rep-${c.ref}" rows="3"></textarea></div>
+              <button type="button" class="btn btn-sm" data-reply="${c.ref}">Send reply</button></details>
+            <details style="margin-top:6px"><summary class="small" style="cursor:pointer;color:var(--info)">Internal remarks, staff only (${(c.internal || []).length})</summary>
+              ${(c.internal || []).map(r => `<p class="small" style="margin:6px 0"><strong>${esc(r.by)}</strong>, ${esc(fmtDate(r.date))}: ${esc(r.text)}</p>`).join('')}
+              <div class="field" style="margin:8px 0"><label for="int-${c.ref}" class="sr-only">Internal remark</label><textarea id="int-${c.ref}" rows="2"></textarea></div>
+              <button type="button" class="btn btn-secondary btn-sm" data-internal="${c.ref}">Add remark</button></details></span>
+          <span><label for="st-${c.ref}" class="small" style="display:block;font-weight:700">Status</label>
+            <select id="st-${c.ref}" data-status="${c.ref}" style="min-width:170px">${Object.entries(REPORT_STATUS).map(([k, s]) => `<option value="${k}" ${c.status === k ? 'selected' : ''}>${s.label}</option>`).join('')}</select>
+            <span style="display:block;margin-top:6px">${badge(REPORT_STATUS[c.status])}</span></span></li>`).join('')}</ul></section>`).join('')
+        : '<p class="empty">No reports match these filters.</p>';
+      $$('[data-status]').forEach(s => s.addEventListener('change', () => {
+        const c = CONCERNS.find(x => x.ref === s.dataset.status); c.status = s.value;
+        if (c.reporter === USERS.community.id) notify('community', `Your report ${c.ref} is now: ${REPORT_STATUS[c.status].label}.`, '#/tickets');
+        toast(`${c.ref} marked as ${REPORT_STATUS[c.status].label}.`);
+        draw();
+        const again = $(`#st-${CSS.escape(c.ref)}`); if (again) again.focus();
+      }));
+      $$('[data-reply]').forEach(b => b.addEventListener('click', () => {
+        const c = CONCERNS.find(x => x.ref === b.dataset.reply), t = $(`#rep-${CSS.escape(c.ref)}`);
+        if (!t.value.trim()) { t.setAttribute('aria-invalid', 'true'); t.focus(); toast('Type a reply before sending.'); return; }
+        c.replies.push({ from: 'Project Officer', date: DEMO_TODAY, text: t.value.trim() });
+        if (c.status === 'received') c.status = 'review';
+        if (c.reporter === USERS.community.id) notify('community', `Your report ${c.ref} has a new reply.`, '#/tickets');
+        toast(`Reply sent for ${c.ref}.`);
+        draw();
+      }));
+      $$('[data-internal]').forEach(b => b.addEventListener('click', () => {
+        const c = CONCERNS.find(x => x.ref === b.dataset.internal), t = $(`#int-${CSS.escape(c.ref)}`);
+        if (!t.value.trim()) { t.setAttribute('aria-invalid', 'true'); t.focus(); toast('Type a remark before adding it.'); return; }
+        (c.internal = c.internal || []).push({ by: USERS.officer.name, date: DEMO_TODAY, text: t.value.trim() });
+        toast(`Internal remark added to ${c.ref}. The reporter will not see it.`);
+        draw();
+      }));
+    }
+    ['cr-area', 'cr-status'].forEach(id => $('#' + id).addEventListener('change', draw));
+    draw();
+  }
+  return { title: 'Concern Reports', html, after };
+}
+
+function accessOfficer() {
+  const order = { pending: 0, approved: 1, rejected: 2 };
+  const list = ACCESS_REQUESTS.slice().sort((a, b) => order[a.status] - order[b.status] || a.date.localeCompare(b.date));
+  const html = head({ crumbs: [['Access Requests']], title: 'Access Requests', desc: 'Requests from business owners. Pending requests are shown first.' }) +
+  body(`<div class="table-wrap"><table class="table"><caption class="sr-only">Access requests</caption>
+    <thead><tr><th>Request</th><th>Business</th><th>Type</th><th>Needed on</th><th>Sent</th><th>Status</th><th>Action</th></tr></thead>
+    <tbody>${list.map(r => `<tr><td>${esc(r.id)}</td><td>${esc(bizById(r.biz).name)}<br><span class="small muted">${esc(r.ownerName)}</span></td><td>${esc(r.type)}</td>
+      <td>${esc(fmtDate(r.date))}<br><span class="small muted">${esc(r.time)}</span></td><td>${esc(fmtDate(r.submitted))}</td><td>${badge(REQ_STATUS[r.status])}</td>
+      <td><a class="btn ${r.status === 'pending' ? '' : 'btn-secondary'} btn-sm" href="#/access/${r.id}">${r.status === 'pending' ? 'Review' : 'View'}</a></td></tr>`).join('')}</tbody></table></div>`);
+  return { title: 'Access Requests', html };
+}
+
+function pageAccessReview(id) {
+  const r = ACCESS_REQUESTS.find(x => x.id === id);
+  if (!r) return pageNotFound();
+  const b = bizById(r.biz);
+  const html = head({ crumbs: [['Access Requests', '#/access'], [r.id]], title: `Review request ${r.id}`, desc: `${r.type} for ${b.name}.`, keep: true }) +
+  body(`<div class="two-col"><div>
+      <div style="margin-bottom:16px">${badge(REQ_STATUS[r.status])}</div>
+      <dl class="dl panel" style="margin-bottom:24px">
+        <dt>Business</dt><dd><a href="#/business/${b.id}">${esc(b.name)}</a><br><span class="small">${esc(b.address)}</span></dd>
+        <dt>Owner</dt><dd>${esc(r.ownerName)}</dd><dt>Type</dt><dd>${esc(r.type)}</dd>
+        <dt>Needed on</dt><dd>${esc(fmtDate(r.date, true))}, ${esc(r.time)}</dd><dt>Sent</dt><dd>${esc(fmtDate(r.submitted))}</dd>
+        <dt>Details</dt><dd>${esc(r.details)}</dd></dl>
+      ${r.status === 'pending' ? `<form id="rv-form" class="form" novalidate>
+        ${textareaField({ id: 'rv-remarks', label: 'Remarks to the business owner', hint: 'Required if you reject.' })}
+        <div class="form-actions"><button class="btn btn-success" type="submit" value="approved">${icon('check')}Approve</button><button class="btn btn-danger" type="submit" value="rejected">${icon('stop')}Reject</button><a class="btn btn-secondary" href="#/access">Back to the list</a></div></form>`
+      : `<div class="callout ${r.status === 'approved' ? 'success' : 'danger'}"><strong>Remarks sent</strong><p style="margin:4px 0 0">${esc(r.remarks || 'No remarks.')}</p></div><a class="btn btn-secondary" href="#/access">${icon('back')}Back to the list</a>`}
+    </div><aside class="panel"><h2>Works near this premises</h2>
+      <ul class="task-list" style="background:#fff">${activeNotices().filter(n => n.area === b.area).map(n => `<li><span class="grow"><a href="#/notice/${n.id}">${esc(n.title)}</a><br><span class="small muted">${esc(n.hours)}</span></span></li>`).join('') || '<li>No active notices.</li>'}</ul></aside></div>`);
+  function after() {
+    const f = $('#rv-form');
+    if (!f) return;
+    f.addEventListener('submit', e => {
+      e.preventDefault();
+      const decision = e.submitter ? e.submitter.value : 'approved';
+      const remarks = val('rv-remarks');
+      if (!showErrors(f, decision === 'rejected' && !remarks ? [{ id: 'rv-remarks', msg: 'Enter remarks to reject. The business owner needs to know why.' }] : [])) return;
+      r.status = decision; r.remarks = remarks || 'Approved. Please call the site office 30 minutes before you arrive.';
+      if (r.owner === USERS.business.id) notify('business', `Access request ${r.id} was ${decision}.`, '#/access');
+      toast(`Request ${r.id} ${decision}. The business owner has been told.`);
+      go('#/access');
+    });
+  }
+  return { title: `Review ${r.id}`, html, after };
+}
+
+/* ---------- Authority admin ---------- */
+function pageModerate() {
+  const list = ANNOUNCEMENTS.filter(n => n.status !== 'draft').sort((a, b) => (a.status === 'removed') - (b.status === 'removed') || (timing(b) === 'ended') - (timing(a) === 'ended') || b.updated.localeCompare(a.updated));
+  const html = head({ crumbs: [['Moderate Announcements']], title: 'Moderate Announcements', desc: 'Check published notices. Notices that have ended are marked Outdated and can be removed.' }) +
+  body(`<div class="table-wrap"><table class="table"><caption class="sr-only">Published announcements</caption>
+    <thead><tr><th>Notice no.</th><th>Title</th><th>Area</th><th>Dates</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody>${list.map(n => `<tr class="${n.status === 'removed' ? 'is-outdated' : ''}"><td>${esc(n.no)}</td><td><a href="#/notice/${n.id}">${esc(n.title)}</a>${n.removedReason ? `<br><span class="small muted">Removed: ${esc(n.removedReason)}</span>` : ''}</td>
+      <td>${esc(areaName(n.area))}</td><td>${esc(fmtDate(n.start))}<br>to ${esc(fmtDate(n.end))}</td><td>${noticeStatusBadge(n)}</td>
+      <td><div class="btn-row" style="gap:8px"><a class="btn btn-secondary btn-sm" href="#/notice/${n.id}">View</a>${n.status === 'removed' ? '' : `<button type="button" class="btn btn-danger btn-sm" data-remove="${n.id}">${icon('trash')}Remove</button>`}</div></td></tr>`).join('')}</tbody></table></div>`);
+  function after() {
+    $$('[data-remove]').forEach(b => b.addEventListener('click', async () => {
+      const n = noticeById(b.dataset.remove);
+      const why = await askDialog({ title: 'Remove this announcement?', text: `<strong>${esc(n.no)}: ${esc(n.title)}</strong><br>It will be taken off the live map and the public list. The project officer will be told.`,
+        confirmLabel: 'Remove announcement', danger: true, reasonRequired: true, reasonLabel: 'More details (optional)',
+        options: ['Notice has ended (outdated)', 'Wrong or misleading information', 'Duplicate notice', 'Other'] });
+      if (why === null) { b.focus(); return; }
+      n.status = 'removed'; n.removedReason = why;
+      notify('officer', `Announcement ${n.no} was removed by an authority admin. Reason: ${why}`, '#/manage');
+      toast(`${n.no} has been removed.`);
+      render();
+    }));
+  }
+  return { title: 'Moderate Announcements', html, after };
+}
+
+function bars(rows) {
+  const max = Math.max(1, ...rows.map(r => r[1]));
+  return `<div class="bars">${rows.map(([l, v]) => `<div class="bar-row"><span>${esc(l)}</span><span class="bar-track" aria-hidden="true"><span class="bar-fill" style="display:block;width:${(v / max) * 100}%"></span></span><span class="num">${v}</span></div>`).join('')}</div>`;
+}
+function weekStart(iso) {
+  const d = new Date(iso + 'T00:00:00Z'); const day = (d.getUTCDay() + 6) % 7;
+  d.setUTCDate(d.getUTCDate() - day); return d.toISOString().slice(0, 10);
+}
+function pageConcernSummary() {
+  const byType = CONCERN_TYPES.map(t => [t, CONCERNS.filter(c => c.type === t).length]).filter(r => r[1]).sort((a, b) => b[1] - a[1]);
+  const byArea = AREAS.map(a => [a.name, CONCERNS.filter(c => c.area === a.id).length]).sort((a, b) => b[1] - a[1]);
+  const first = weekStart(CONCERNS.map(c => c.date).sort()[0]);
+  const weeks = [];
+  for (let d = new Date(first + 'T00:00:00Z'); d.toISOString().slice(0, 10) <= DEMO_TODAY; d.setUTCDate(d.getUTCDate() + 7)) weeks.push(d.toISOString().slice(0, 10));
+  const perWeek = weeks.map(w => [w, CONCERNS.filter(c => weekStart(c.date) === w).length]);
+  const wmax = Math.max(1, ...perWeek.map(w => w[1]));
+  const types = byType.map(t => t[0]);
+  const high = concernGroups(CONCERNS.filter(c => c.status !== 'resolved')).filter(g => g.items.length >= 3);
+  const html = head({ crumbs: [['Feedback Summary']], title: 'Feedback Summary', desc: `All ${CONCERNS.length} concern reports from the public, by type, area and week.` }) +
+  body(`
+    <div class="grid g2">
+      <section class="card"><h2>By type of problem</h2>${bars(byType)}</section>
+      <section class="card"><h2>By area</h2>${bars(byArea)}</section>
+    </div>
+    <section class="card section"><h2>Reports per week</h2><p class="small muted">Week starting on Monday.</p>
+      <div class="cols" role="img" aria-label="Reports per week: ${perWeek.map(([w, v]) => `${fmtDate(w)}: ${v}`).join(', ')}">${perWeek.map(([, v]) => `<div class="col"><span class="v">${v}</span><span class="bar" style="height:${(v / wmax) * 85}%"></span></div>`).join('')}</div>
+      <div class="col-labels" aria-hidden="true">${perWeek.map(([w]) => `<span>${esc(fmtDate(w).replace(/ \d{4}$/, ''))}</span>`).join('')}</div></section>
+    <section class="section"><h2>Area and type</h2><div class="table-wrap"><table class="table"><caption class="sr-only">Number of reports by area and type</caption>
+      <thead><tr><th>Area</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr></thead>
+      <tbody>${AREAS.map(a => { const row = types.map(t => CONCERNS.filter(c => c.area === a.id && c.type === t).length);
+        return `<tr><th scope="row" style="background:#fff">${esc(a.name)}</th>${row.map(v => `<td class="num">${v >= 3 ? `<strong style="color:var(--red)">${v}</strong>` : v || '<span class="muted">0</span>'}</td>`).join('')}<td class="num"><strong>${row.reduce((x, y) => x + y, 0)}</strong></td></tr>`; }).join('')}
+      <tr><th scope="row">Total</th>${types.map(t => `<td class="num"><strong>${CONCERNS.filter(c => c.type === t).length}</strong></td>`).join('')}<td class="num"><strong>${CONCERNS.length}</strong></td></tr></tbody></table></div>
+      <p class="small muted" style="margin-top:8px">Numbers in red show 3 or more reports (high priority).</p></section>`);
+  return { title: 'Feedback Summary', html };
+}
+
+function pageBusinessSummary() {
+  const rows = AREAS.map(a => {
+    const bs = BUSINESSES.filter(b => b.area === a.id);
+    const c = s => bs.filter(b => b.status === s).length;
+    return { a, open: c('open'), limited: c('limited'), closed: c('closed'), total: bs.length, pending: ACCESS_REQUESTS.filter(r => r.status === 'pending' && bs.some(b => b.id === r.biz)).length };
+  });
+  const sum = k => rows.reduce((x, r) => x + r[k], 0);
+  const html = head({ crumbs: [['Business Impact Summary']], title: 'Business Impact Summary', desc: 'How the works affect businesses in each area.' }) +
+  body(`<div class="grid g4">${statCard('', sum('open'), 'Open', '', 'ok')}${statCard('', sum('limited'), 'Limited Access', '', 'warn')}${statCard('', sum('closed'), 'Temporarily Closed', '', 'alert')}${statCard('', sum('pending'), 'Pending access requests', '', 'warn')}</div>
+    <section class="section"><div class="table-wrap"><table class="table"><caption class="sr-only">Businesses by area</caption>
+      <thead><tr><th>Area</th><th class="num">${icon('check')} Open</th><th class="num">${icon('warn')} Limited Access</th><th class="num">${icon('stop')} Temporarily Closed</th><th class="num">Total</th><th class="num">Pending requests</th></tr></thead>
+      <tbody>${rows.map(r => `<tr><th scope="row" style="background:#fff"><a href="#/directory">${esc(r.a.name)}</a></th><td class="num">${r.open}</td><td class="num">${r.limited}</td><td class="num">${r.closed ? `<strong style="color:var(--red)">${r.closed}</strong>` : 0}</td><td class="num">${r.total}</td><td class="num">${r.pending}</td></tr>`).join('')}
+      <tr><th scope="row">Total</th><td class="num"><strong>${sum('open')}</strong></td><td class="num"><strong>${sum('limited')}</strong></td><td class="num"><strong>${sum('closed')}</strong></td><td class="num"><strong>${sum('total')}</strong></td><td class="num"><strong>${sum('pending')}</strong></td></tr></tbody></table></div></section>
+    <section class="section"><h2>Businesses not fully open</h2><div class="grid g3">${BUSINESSES.filter(b => b.status !== 'open').map(bizCard).join('')}</div></section>`);
+  return { title: 'Business Impact Summary', html };
+}
+
+function pageApprovals() {
+  const card = a => {
+    const found = a.role === 'officer' && STAFF_IDS.includes(a.officerId);
+    return `<article class="card"><div class="section-head" style="margin-bottom:6px"><h3 style="margin:0">${esc(a.name)}</h3>
+        ${a.status === 'pending' ? badge({ tone: 'amber', icon: 'clock', label: 'Waiting' }) : badge(REQ_STATUS[a.status])}</div>
+      <dl class="dl small" style="margin-bottom:14px"><dt>Email</dt><dd>${esc(a.email)}</dd><dt>Sent</dt><dd>${esc(fmtDate(a.submitted))}</dd>
+        ${a.role === 'business' ? `<dt>Premises</dt><dd>${esc(a.premisesName)}${a.area ? `, ${esc(areaName(a.area))}` : ''}</dd>`
+          : `<dt>Officer ID</dt><dd>${esc(a.officerId)} ${found ? badge({ tone: 'green', icon: 'check', label: 'ID found in staff list' }) : badge({ tone: 'red', icon: 'stop', label: 'ID not found in staff list' })}</dd>`}
+        ${a.reason ? `<dt>Reason</dt><dd>${esc(a.reason)}</dd>` : ''}</dl>
+      ${a.status === 'pending' ? `<div class="btn-row"><button type="button" class="btn btn-success" data-approve="${a.id}">${icon('check')}Approve</button><button type="button" class="btn btn-danger" data-reject="${a.id}">${icon('stop')}Reject</button></div>` : ''}</article>`;
+  };
+  const sect = (role, title) => { const l = PENDING_ACCOUNTS.filter(a => a.role === role); return `<section class="section"><h2>${title} <span class="muted" style="font-weight:400">(${l.filter(a => a.status === 'pending').length} waiting)</span></h2>${l.length ? `<div class="grid g2">${l.map(card).join('')}</div>` : '<p class="empty">None.</p>'}</section>`; };
+  const html = head({ crumbs: [['Account Approvals']], title: 'Account Approvals', desc: 'Business owners and project officers waiting for their accounts to be approved.' }) +
+    body(`${sect('business', 'Business owners')}${sect('officer', 'Project officers')}`);
+  function after() {
+    $$('[data-approve]').forEach(b => b.addEventListener('click', () => {
+      const a = PENDING_ACCOUNTS.find(x => x.id === b.dataset.approve);
+      a.status = 'approved';
+      REGISTERED_USERS.push({ id: 'u-' + a.id, name: a.name, email: a.email, role: a.role, joined: DEMO_TODAY, status: 'active' });
+      if (a.email === USERS.businessPending.email) notify('businessPending', 'Your business owner account has been approved.', '#/account-status');
+      toast(`${a.name} has been approved and will get an email.`);
+      render();
+    }));
+    $$('[data-reject]').forEach(b => b.addEventListener('click', async () => {
+      const a = PENDING_ACCOUNTS.find(x => x.id === b.dataset.reject);
+      const why = await askDialog({ title: `Reject ${a.name}?`, text: 'The person will get an email with your reason.', confirmLabel: 'Reject account', danger: true, reasonLabel: 'Reason', reasonRequired: true });
+      if (why === null) { b.focus(); return; }
+      a.status = 'rejected'; a.reason = why;
+      toast(`${a.name} has been rejected.`);
+      render();
+    }));
+  }
+  return { title: 'Account Approvals', html, after };
+}
+
+/* ---------- Authority admin: registered users (view + deactivate) ---------- */
+function pageUsers() {
+  const html = head({ crumbs: [['Registered Users']], title: 'Registered Users', desc: 'Everyone with a FuturePenang account. Deactivate accounts that are misused or no longer needed.' }) +
+  body(`<div class="toolbar" role="search">
+      <div class="field"><label for="u-q">Search by name or email</label><input type="search" id="u-q"></div>
+      ${selectField({ id: 'u-role', label: 'Account type', options: ['community', 'business', 'officer', 'admin'].map(r => [r, ROLES[r]]), placeholder: 'All types' })}
+      ${selectField({ id: 'u-status', label: 'Status', options: [['active', 'Active'], ['deactivated', 'Deactivated']], placeholder: 'Any status' })}
+    </div>
+    <p class="result-count" id="u-count" aria-live="polite"></p>
+    <div class="table-wrap"><table class="table"><caption class="sr-only">Registered users</caption>
+      <thead><tr><th>Name</th><th>Email</th><th>Account type</th><th>Joined</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody id="u-body"></tbody></table></div>`);
+  function after() {
+    function draw() {
+      const q = val('u-q').toLowerCase(), role = val('u-role'), status = val('u-status');
+      const list = REGISTERED_USERS.filter(u => (!q || (u.name + ' ' + u.email).toLowerCase().includes(q)) && (!role || u.role === role) && (!status || u.status === status));
+      $('#u-count').textContent = `${list.length} ${list.length === 1 ? 'account' : 'accounts'} found`;
+      $('#u-body').innerHTML = list.map(u => {
+        const st = u.status === 'active' ? badge({ tone: 'green', icon: 'check', label: 'Active' }) : badge({ tone: 'red', icon: 'stop', label: 'Deactivated' });
+        const self = u.email === USERS.admin.email;
+        const action = self ? '<span class="small muted">Your account</span>'
+          : u.status === 'active' ? `<button type="button" class="btn btn-danger btn-sm" data-deact="${u.id}">Deactivate</button>`
+          : `<button type="button" class="btn btn-secondary btn-sm" data-react="${u.id}">Reactivate</button>`;
+        return `<tr><td>${esc(u.name)}${u.reason ? `<br><span class="small muted">Reason: ${esc(u.reason)}</span>` : ''}</td><td>${esc(u.email)}</td><td>${esc(ROLES[u.role])}</td><td>${esc(fmtDate(u.joined))}</td><td>${st}</td><td>${action}</td></tr>`;
+      }).join('') || '<tr><td colspan="6" class="muted">No accounts match these filters.</td></tr>';
+      $$('[data-deact]').forEach(b => b.addEventListener('click', async () => {
+        const u = REGISTERED_USERS.find(x => x.id === b.dataset.deact);
+        const why = await askDialog({ title: `Deactivate ${u.name}?`, text: 'They will not be able to log in. You can reactivate the account later.', confirmLabel: 'Deactivate account', danger: true, reasonLabel: 'Reason', reasonRequired: true });
+        if (why === null) { b.focus(); return; }
+        u.status = 'deactivated'; u.reason = why;
+        toast(`${u.name} has been deactivated.`);
+        draw();
+      }));
+      $$('[data-react]').forEach(b => b.addEventListener('click', () => {
+        const u = REGISTERED_USERS.find(x => x.id === b.dataset.react);
+        u.status = 'active'; delete u.reason;
+        toast(`${u.name} has been reactivated.`);
+        draw();
+      }));
+    }
+    $('#u-q').addEventListener('input', draw);
+    ['u-role', 'u-status'].forEach(id => $('#' + id).addEventListener('change', draw));
+    draw();
+  }
+  return { title: 'Registered Users', html, after };
+}
