@@ -269,7 +269,7 @@ function renderChrome() {
   const n = unreadCount();
   $('#topbar-right').innerHTML = loggedIn()
     ? `<a class="bell" href="#/notifications" aria-label="Notifications, ${n} unread">${icon('bell')}${n ? `<span class="bell-count">${n}</span>` : ''}</a>`
-    : `<div class="top-auth"><a class="btn btn-ghost-light" href="#/login">Log in</a><a class="btn btn-accent" href="#/register">Register</a></div>`;
+    : `<div class="top-auth">${S.currentKey === 'login' ? '' : '<a class="btn btn-ghost-light" href="#/login">Log in</a>'}${S.currentKey === 'register' ? '' : '<a class="btn btn-accent" href="#/register">Register</a>'}</div>`;
 
   const u = user();
   const top = loggedIn()
