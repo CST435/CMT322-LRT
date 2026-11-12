@@ -831,9 +831,8 @@ function pageNotice(id) {
   const html = head({ crumbs: [['Road Closures & News', '#/news'], [n.title]], title: n.title, desc: n.summary, keep: true }) +
   body(`${removed ? '<div class="callout danger"><strong>This announcement has been removed.</strong> It is shown here for the record only.</div>' : ''}
     ${timing(n) === 'ended' ? '<div class="callout warn"><strong>This notice has ended.</strong> The works described here are finished.</div>' : ''}
-    <div class="two-col">
-    <div>
-      ${carousel(noticePhotos(n), `Site photos for ${n.title}`)}
+    <div class="map-box notice-map"><div id="d-map" class="map map-md" role="region" aria-label="Map of the notice location"></div></div>
+    <div class="notice-body">
       <div class="badges" style="margin-bottom:16px">${typeBadge(n.type)}${timingBadge(n)}</div>
       <dl class="dl dl-icons panel" style="margin-bottom:28px">
         <dt>${icon('pin')}Location</dt><dd>${esc(n.location)}</dd>
@@ -847,13 +846,9 @@ function pageNotice(id) {
       <h2>Alternative route</h2><div class="callout">${icon('route')} ${esc(n.altRoute)}</div>
       <h2>Attachments</h2>
       ${n.attachments.length ? `<ul class="file-list">${n.attachments.map((f, i) => `<li>${icon('file')}<span style="flex:1">${esc(f.name)} <span class="muted small">(${esc(f.size)})</span></span><button type="button" class="btn btn-secondary btn-sm" data-att="${i}">${icon('download')}Download</button></li>`).join('')}</ul>` : '<p class="muted">No attachments for this notice.</p>'}
-    </div>
-    <aside>
-      <div class="map-box"><div id="d-map" class="map map-sm" role="region" aria-label="Map of the notice location"></div></div>
       ${canReport() ? `<p style="margin-top:20px"><a href="#/report">Report a problem with these works</a></p>` : ''}
-    </aside></div>`);
+    </div>`);
   function after() {
-    initCarousels($('#main'));
     const m = makeMap('d-map', { center: [n.lat, n.lng], zoom: 15 });
     drawLine(m);
     L.marker([n.lat, n.lng], { icon: numIcon(noticeNumbers()[n.id] || '&#8211;', n.type, true), title: n.title }).addTo(m).bindPopup(esc(n.location));
@@ -868,51 +863,6 @@ function pageNotice(id) {
     }));
   }
   return { title: n.title, html, after };
-}
-
-/* ---------- Site photos (carousel) ---------- */
-const SITE_SCENES = {
-  closure: ['images/sites/closure.svg', 'Barriers and closure signs on site'],
-  detour: ['images/sites/detour.svg', 'Signed detour for drivers'],
-  walkway: ['images/sites/walkway.svg', 'Covered temporary walkway for pedestrians'],
-  works: ['images/sites/works.svg', 'Mutiara Line construction site']
-};
-function noticePhotos(n) {
-  if (n.photos && n.photos.length) return n.photos;
-  const order = { closure: ['closure', 'works', 'detour'], detour: ['detour', 'works', 'closure'],
-    walkway: ['walkway', 'works', 'detour'], schedule: ['works', 'walkway', 'closure'] }[n.type] || ['works'];
-  return order.map(k => ({ src: SITE_SCENES[k][0], caption: SITE_SCENES[k][1] }));
-}
-function carousel(photos, label) {
-  if (!photos.length) return '';
-  return `<section class="carousel" aria-roledescription="carousel" aria-label="${esc(label)}" tabindex="0">
-    <div class="car-viewport">
-      ${photos.map((p, i) => `<figure class="car-slide" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${photos.length}" ${i ? 'hidden' : ''}>
-        <img src="${esc(p.src)}" alt="${esc(p.caption)}"><figcaption>${esc(p.caption)}</figcaption></figure>`).join('')}
-      ${photos.length > 1 ? `<button type="button" class="car-btn car-prev" aria-label="Previous photo">&#8249;</button>
-      <button type="button" class="car-btn car-next" aria-label="Next photo">&#8250;</button>` : ''}
-    </div>
-    ${photos.length > 1 ? `<div class="car-dots">${photos.map((p, i) => `<button type="button" class="car-dot" aria-label="Show photo ${i + 1}" aria-current="${i === 0}"></button>`).join('')}</div>` : ''}
-  </section>`;
-}
-function initCarousels(root) {
-  $$('.carousel', root).forEach(c => {
-    const slides = $$('.car-slide', c), dots = $$('.car-dot', c);
-    if (slides.length < 2) return;
-    let i = 0;
-    const show = k => {
-      i = (k + slides.length) % slides.length;
-      slides.forEach((s, j) => { s.hidden = j !== i; });
-      dots.forEach((d, j) => d.setAttribute('aria-current', String(j === i)));
-    };
-    $('.car-prev', c).addEventListener('click', () => show(i - 1));
-    $('.car-next', c).addEventListener('click', () => show(i + 1));
-    dots.forEach((d, j) => d.addEventListener('click', () => show(j)));
-    c.addEventListener('keydown', e => {
-      if (e.key === 'ArrowLeft') { e.preventDefault(); show(i - 1); }
-      if (e.key === 'ArrowRight') { e.preventDefault(); show(i + 1); }
-    });
-  });
 }
 
 /* ---------- Business directory ---------- */
