@@ -16,7 +16,7 @@ function fmtDate(iso, long) {
 }
 function fmtTime(iso) {
   const [h, mi] = iso.slice(11, 16).split(':').map(Number);
-  return `${h % 12 || 12}.${String(mi).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+  return `${h % 12 || 12}:${String(mi).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
 }
 function fmtDateTime(iso) { return `${fmtDate(iso)}, ${fmtTime(iso)}`; }
 function fmtRange(a, b) { return `${fmtDate(a)} to ${fmtDate(b)}`; }
@@ -101,7 +101,7 @@ const BIZ_STATUS = {
 const REPORT_STATUS = {
   received: { label: 'Received', tone: 'blue', icon: 'inbox' },
   review: { label: 'Under review', tone: 'amber', icon: 'clock' },
-  resolved: { label: 'Resolved', tone: 'green', icon: 'check' }
+  resolved: { label: 'Closed', tone: 'green', icon: 'check' }
 };
 const REQ_STATUS = {
   pending: { label: 'Pending review', tone: 'amber', icon: 'clock' },
@@ -236,7 +236,7 @@ const NAV = {
   manage: ['Manage Announcements', '#/manage', 'megaphone'],
   concerns: ['Concern Reports', '#/concerns', 'chat'],
   'public-notices': ['Public Notices', '#/news', 'file'],
-  moderate: ['Moderate Announcements', '#/moderate', 'shield'],
+  moderate: ['Announcements', '#/moderate', 'shield'],
   'concern-summary': ['Feedback Summary', '#/concern-summary', 'chart'],
   'business-summary': ['Business Impact Summary', '#/business-summary', 'store'],
   approvals: ['Account Approvals', '#/approvals', 'usercheck'],
@@ -252,7 +252,7 @@ const MENUS = {
 };
 function navLabel(key) {
   if (key === 'dashboard' && S.role === 'officer') return 'Dashboard';
-  if (key === 'dashboard' && S.role === 'admin') return 'Overview Dashboard';
+  if (key === 'dashboard' && S.role === 'admin') return 'Dashboard';
   return NAV[key][0];
 }
 function isCurrent(key) {
@@ -310,10 +310,19 @@ function openMenu() {
   const first = $('#menu-panel a, #menu-panel button');
   if (first) first.focus();
 }
+const DESKTOP = window.matchMedia('(min-width: 1100px)');
+function applyDock() {
+  const docked = DESKTOP.matches;
+  document.body.classList.toggle('docked', docked);
+  document.documentElement.style.setProperty('--menu-top', $('#topbar').offsetHeight + 'px');
+  if (docked) { S.menuOpen = false; $('#scrim').hidden = true; document.body.classList.remove('menu-open'); }
+  $('#menu-panel').hidden = !(docked || S.menuOpen);
+  renderChrome();
+}
 function closeMenu(returnFocus = true) {
-  if (!S.menuOpen) return;
+  if (!S.menuOpen || document.body.classList.contains('docked')) return;
   S.menuOpen = false;
-  $('#menu-panel').hidden = true; $('#scrim').hidden = true;
+  $('#menu-panel').hidden = !document.body.classList.contains('docked'); $('#scrim').hidden = true;
   document.body.classList.remove('menu-open');
   renderChrome();
   if (returnFocus) $('#menu-btn').focus();
@@ -571,8 +580,10 @@ function start() {
   $('#menu-panel').addEventListener('click', e => { if (e.target.closest('a')) closeMenu(false); });
   document.addEventListener('keydown', menuKeys);
   window.addEventListener('hashchange', render);
+  DESKTOP.addEventListener('change', applyDock);
   window.addEventListener('resize', () => { if (S.menuOpen) document.documentElement.style.setProperty('--menu-top', Math.max(0, $('#topbar').getBoundingClientRect().bottom) + 'px'); });
   render();
+  applyDock();
 }
 document.addEventListener('DOMContentLoaded', start);
 
@@ -588,15 +599,29 @@ function noticeResult(n, num) {
       <p class="meta">${esc(n.location)} &middot; ${esc(areaName(n.area))}</p>
       <div class="badges">${typeBadge(n.type)}${timingBadge(n)}</div>
       <p><strong>${esc(fmtRange(n.start, n.end))}</strong> &middot; ${esc(n.hours)}</p>
-      <p class="muted">${esc(n.summary)}</p></div>
+      <p class="note-line">${icon('warn')}<span><strong>Notes:</strong> ${esc(n.summary)}</span></p></div>
     <a class="btn btn-secondary btn-sm" href="#/notice/${n.id}">Read notice</a></li>`;
+}
+function bizPhoto(b, cls = '') { return b.photo ? `<img class="biz-photo ${cls}" src="${esc(b.photo)}" alt="Shopfront of ${esc(b.name)}" loading="lazy">` : ''; }
+function bizNote(b) { return (b.note || '').replace(/^\s*Open as usual\.?\s*/i, ''); }
+function photoCredit(b) {
+  const c = typeof PHOTO_CREDITS !== 'undefined' && PHOTO_CREDITS[b.id];
+  if (!c || b.photo !== `images/premises/${b.id}.jpg`) return '';
+  return `<figcaption class="photo-credit">Photo: ${esc(c.author)}, <a href="${esc(c.source)}" target="_blank" rel="noopener">${esc(c.license)}, via Wikimedia Commons</a>. Representative photo of this type of shop.</figcaption>`;
+}
+function bizRow(b) {
+  return `<li class="biz-row">${b.photo ? `<img src="${esc(b.photo)}" alt="" loading="lazy">` : '<span class="biz-row-ph"></span>'}
+    <div class="grow"><h3><a href="#/business/${b.id}">${esc(b.name)}</a></h3>
+      <p class="meta">${esc(b.category)} &middot; ${esc(areaName(b.area))}</p>${bizNote(b) ? `<p class="note">${esc(bizNote(b))}</p>` : ''}</div>
+    <div class="biz-row-side">${badge(BIZ_STATUS[b.status])}<a class="btn btn-secondary btn-sm" href="#/business/${b.id}">View details</a></div></li>`;
 }
 function bizCard(b) {
   return `<article class="card biz-card">
+    ${bizPhoto(b)}
     <div>${badge(BIZ_STATUS[b.status])}</div>
     <h3><a href="#/business/${b.id}">${esc(b.name)}</a></h3>
     <div class="meta">${esc(b.category)} &middot; ${esc(areaName(b.area))}</div>
-    <p class="note">${esc(b.note)}</p>
+    ${bizNote(b) ? `<p class="note">${esc(bizNote(b))}</p>` : ''}
     <div class="card-foot"><a href="#/business/${b.id}">How to get there ${icon('arrow')}</a></div></article>`;
 }
 
@@ -745,21 +770,28 @@ function pageNews(q) {
   body(`<div class="toolbar" role="search">
       ${selectField({ id: 'f-area', label: 'Area', options: AREAS.map(a => [a.id, a.name]), value: q.area || '', placeholder: 'All areas' })}
       ${selectField({ id: 'f-type', label: 'Type', options: typeOpts, value: q.type || '', placeholder: 'All types' })}
-      <label class="choice" style="flex:0 0 auto"><input type="checkbox" id="f-ended"> Include ended notices</label>
       <div class="seg" role="group" aria-label="View"><button type="button" data-view="list" aria-pressed="true">${icon('list')}List</button><button type="button" data-view="map" aria-pressed="false">${icon('map')}Map</button></div>
+    </div>
+    <div class="tabs" role="group" aria-label="Show notices">
+      ${[['all', 'All'], ['now', 'Ongoing'], ['soon', 'Upcoming'], ['ended', 'Ended']].map(([k, l], i) => `<button type="button" class="tab" data-when="${k}" aria-pressed="${i === 0}">${l} <span class="n" id="tc-${k}"></span></button>`).join('')}
     </div>
     <p class="result-count" id="n-count" aria-live="polite"></p>
     <ul class="result-list" id="n-list"></ul>
     <div class="map-box" id="n-mapbox" hidden><div id="n-map" class="map map-md"></div>${mapKey()}</div>`);
   function after() {
-    let m, layer, view = 'list';
+    let m, layer, view = 'list', when = 'all';
     const nums = noticeNumbers();
+    const okWhen = (n, w) => w === 'all' ? timing(n) !== 'ended' : timing(n) === w;
+    function base() {
+      const area = val('f-area'), type = val('f-type');
+      return ANNOUNCEMENTS.filter(n => n.status === 'published' && (!area || n.area === area) && (!type || n.type === type));
+    }
     function items() {
-      const area = val('f-area'), type = val('f-type'), ended = $('#f-ended').checked;
-      return ANNOUNCEMENTS.filter(n => n.status === 'published' && (!area || n.area === area) && (!type || n.type === type) && (ended || n.end >= DEMO_TODAY))
-        .sort((a, b) => (timing(a) === 'ended') - (timing(b) === 'ended') || a.start.localeCompare(b.start));
+      return base().filter(n => okWhen(n, when)).sort((a, b) => a.start.localeCompare(b.start));
     }
     function update() {
+      const all = base();
+      ['all', 'now', 'soon', 'ended'].forEach(k => { $('#tc-' + k).textContent = all.filter(n => okWhen(n, k)).length; });
       const list = items();
       $('#n-count').textContent = `${list.length} ${list.length === 1 ? 'announcement' : 'announcements'} found`;
       $('#n-list').innerHTML = list.length ? list.map(n => noticeResult(n, nums[n.id])).join('') : '<li class="empty">No announcements match these filters. Try "All areas" or "All types".</li>';
@@ -770,7 +802,12 @@ function pageNews(q) {
         if (list.length) m.fitBounds(L.latLngBounds(list.map(n => [n.lat, n.lng])).pad(0.25), { maxZoom: 14 });
       }
     }
-    ['f-area', 'f-type', 'f-ended'].forEach(id => $('#' + id).addEventListener('change', update));
+    ['f-area', 'f-type'].forEach(id => $('#' + id).addEventListener('change', update));
+    $$('[data-when]').forEach(b => b.addEventListener('click', () => {
+      when = b.dataset.when;
+      $$('[data-when]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      update();
+    }));
     $$('[data-view]').forEach(b => b.addEventListener('click', () => {
       view = b.dataset.view;
       $$('[data-view]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
@@ -796,14 +833,15 @@ function pageNotice(id) {
     ${timing(n) === 'ended' ? '<div class="callout warn"><strong>This notice has ended.</strong> The works described here are finished.</div>' : ''}
     <div class="two-col">
     <div>
+      ${carousel(noticePhotos(n), `Site photos for ${n.title}`)}
       <div class="badges" style="margin-bottom:16px">${typeBadge(n.type)}${timingBadge(n)}</div>
-      <dl class="dl panel" style="margin-bottom:28px">
-        <dt>Location</dt><dd>${esc(n.location)}</dd>
-        <dt>Area</dt><dd>${esc(areaName(n.area))}</dd>
-        <dt>Dates</dt><dd>${esc(fmtDate(n.start, true))} to ${esc(fmtDate(n.end, true))}</dd>
-        <dt>Working hours</dt><dd>${esc(n.hours)}</dd>
-        <dt>Notice number</dt><dd>${esc(n.no)}</dd>
-        <dt>Last updated</dt><dd>${esc(fmtDateTime(n.updated))}</dd>
+      <dl class="dl dl-icons panel" style="margin-bottom:28px">
+        <dt>${icon('pin')}Location</dt><dd>${esc(n.location)}</dd>
+        <dt>${icon('map')}Area</dt><dd>${esc(areaName(n.area))}</dd>
+        <dt>${icon('calendar')}Dates</dt><dd>${esc(fmtDate(n.start, true))} to ${esc(fmtDate(n.end, true))}</dd>
+        <dt>${icon('clock')}Working hours</dt><dd>${esc(n.hours)}</dd>
+        <dt>${icon('file')}Notice number</dt><dd>${esc(n.no)}</dd>
+        <dt>${icon('edit')}Last updated</dt><dd>${esc(fmtDateTime(n.updated))}</dd>
       </dl>
       <h2>What is happening</h2><p>${esc(n.details)}</p>
       <h2>Alternative route</h2><div class="callout">${icon('route')} ${esc(n.altRoute)}</div>
@@ -815,6 +853,7 @@ function pageNotice(id) {
       ${canReport() ? `<p style="margin-top:20px"><a href="#/report">Report a problem with these works</a></p>` : ''}
     </aside></div>`);
   function after() {
+    initCarousels($('#main'));
     const m = makeMap('d-map', { center: [n.lat, n.lng], zoom: 15 });
     drawLine(m);
     L.marker([n.lat, n.lng], { icon: numIcon(noticeNumbers()[n.id] || '&#8211;', n.type, true), title: n.title }).addTo(m).bindPopup(esc(n.location));
@@ -831,6 +870,51 @@ function pageNotice(id) {
   return { title: n.title, html, after };
 }
 
+/* ---------- Site photos (carousel) ---------- */
+const SITE_SCENES = {
+  closure: ['images/sites/closure.svg', 'Barriers and closure signs on site'],
+  detour: ['images/sites/detour.svg', 'Signed detour for drivers'],
+  walkway: ['images/sites/walkway.svg', 'Covered temporary walkway for pedestrians'],
+  works: ['images/sites/works.svg', 'Mutiara Line construction site']
+};
+function noticePhotos(n) {
+  if (n.photos && n.photos.length) return n.photos;
+  const order = { closure: ['closure', 'works', 'detour'], detour: ['detour', 'works', 'closure'],
+    walkway: ['walkway', 'works', 'detour'], schedule: ['works', 'walkway', 'closure'] }[n.type] || ['works'];
+  return order.map(k => ({ src: SITE_SCENES[k][0], caption: SITE_SCENES[k][1] }));
+}
+function carousel(photos, label) {
+  if (!photos.length) return '';
+  return `<section class="carousel" aria-roledescription="carousel" aria-label="${esc(label)}" tabindex="0">
+    <div class="car-viewport">
+      ${photos.map((p, i) => `<figure class="car-slide" role="group" aria-roledescription="slide" aria-label="${i + 1} of ${photos.length}" ${i ? 'hidden' : ''}>
+        <img src="${esc(p.src)}" alt="${esc(p.caption)}"><figcaption>${esc(p.caption)}</figcaption></figure>`).join('')}
+      ${photos.length > 1 ? `<button type="button" class="car-btn car-prev" aria-label="Previous photo">&#8249;</button>
+      <button type="button" class="car-btn car-next" aria-label="Next photo">&#8250;</button>` : ''}
+    </div>
+    ${photos.length > 1 ? `<div class="car-dots">${photos.map((p, i) => `<button type="button" class="car-dot" aria-label="Show photo ${i + 1}" aria-current="${i === 0}"></button>`).join('')}</div>` : ''}
+  </section>`;
+}
+function initCarousels(root) {
+  $$('.carousel', root).forEach(c => {
+    const slides = $$('.car-slide', c), dots = $$('.car-dot', c);
+    if (slides.length < 2) return;
+    let i = 0;
+    const show = k => {
+      i = (k + slides.length) % slides.length;
+      slides.forEach((s, j) => { s.hidden = j !== i; });
+      dots.forEach((d, j) => d.setAttribute('aria-current', String(j === i)));
+    };
+    $('.car-prev', c).addEventListener('click', () => show(i - 1));
+    $('.car-next', c).addEventListener('click', () => show(i + 1));
+    dots.forEach((d, j) => d.addEventListener('click', () => show(j)));
+    c.addEventListener('keydown', e => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); show(i - 1); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); show(i + 1); }
+    });
+  });
+}
+
 /* ---------- Business directory ---------- */
 function pageDirectory(q) {
   const html = head({ crumbs: [['Business Directory']], title: 'View Business Directory', desc: 'Shops and services near the works, whether they are open and how to reach them.',
@@ -839,10 +923,11 @@ function pageDirectory(q) {
       <div class="field"><label for="f-q">Search by name or type of business</label><input type="search" id="f-q" placeholder="For example: clinic, bakery" value="${esc(q.q || '')}"></div>
       ${selectField({ id: 'f-area', label: 'Area', options: AREAS.map(a => [a.id, a.name]), value: q.area || '', placeholder: 'All areas' })}
       ${selectField({ id: 'f-status', label: 'Status', options: Object.entries(BIZ_STATUS).map(([k, s]) => [k, s.label]), placeholder: 'Any status' })}
-      <div class="seg" role="group" aria-label="View"><button type="button" data-view="list" aria-pressed="true">${icon('list')}List</button><button type="button" data-view="map" aria-pressed="false">${icon('map')}Map</button></div>
+      <div class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-pressed="true">Grid</button><button type="button" data-view="list" aria-pressed="false">List</button><button type="button" data-view="map" aria-pressed="false">Map</button></div>
     </div>
     <p class="result-count" id="b-count" aria-live="polite"></p>
     <div class="grid g3" id="b-list"></div>
+    <ul class="biz-rows" id="b-rows" hidden></ul>
     <div class="map-box" id="b-mapbox" hidden><div id="b-map" class="map map-md"></div>${mapKey({ notices: false, biz: true })}</div>`);
   function after() {
     let m, layer;
@@ -853,7 +938,9 @@ function pageDirectory(q) {
     function update() {
       const list = items();
       $('#b-count').textContent = `${list.length} ${list.length === 1 ? 'business' : 'businesses'} found`;
-      $('#b-list').innerHTML = list.length ? list.map(bizCard).join('') : '<p class="empty" style="grid-column:1/-1">No businesses match your search. Check the spelling or choose "All areas".</p>';
+      const none = '<p class="empty" style="grid-column:1/-1">No businesses match your search. Check the spelling or choose "All areas".</p>';
+      $('#b-list').innerHTML = list.length ? list.map(bizCard).join('') : none;
+      $('#b-rows').innerHTML = list.length ? list.map(bizRow).join('') : `<li>${none}</li>`;
       if (m) {
         layer.clearLayers();
         list.forEach(b => L.marker([b.lat, b.lng], { icon: bizIcon(b.status), title: b.name })
@@ -866,7 +953,8 @@ function pageDirectory(q) {
     $$('[data-view]').forEach(b => b.addEventListener('click', () => {
       const view = b.dataset.view;
       $$('[data-view]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-      $('#b-list').hidden = view !== 'list';
+      $('#b-list').hidden = view !== 'grid';
+      $('#b-rows').hidden = view !== 'list';
       $('#b-mapbox').hidden = view !== 'map';
       if (view === 'map' && !m) { m = makeMap('b-map'); drawLine(m); layer = L.layerGroup().addTo(m); }
       if (m) setTimeout(() => { if (S.maps.includes(m)) m.invalidateSize(); }, 30);
@@ -885,8 +973,9 @@ function pageBusiness(id) {
   const html = head({ crumbs: [['Business Directory', '#/directory'], [b.name]], title: b.name, desc: `${b.category} in ${areaName(b.area)}.`, keep: true,
     action: S.role === 'business' && b.owner === USERS.business.id ? `<a class="btn" href="#/premises/${b.id}">${icon('edit')}Update this premises</a>` : '' }) +
   body(`<div class="two-col"><div>
+      ${b.photo ? `<figure class="biz-figure">${bizPhoto(b, 'biz-photo-lg')}${photoCredit(b)}</figure>` : ''}
       <div class="callout ${b.status === 'open' ? 'success' : b.status === 'limited' ? 'warn' : 'danger'}">
-        <div style="margin-bottom:6px">${badge(st)}</div>${esc(b.note)}</div>
+        <div${bizNote(b) ? ' style="margin-bottom:6px"' : ''}>${badge(st)}</div>${esc(bizNote(b))}</div>
       <dl class="dl" style="margin-bottom:28px">
         <dt>Address</dt><dd>${esc(b.address)}</dd>
         <dt>Opening hours</dt><dd>${esc(b.hours)}</dd>

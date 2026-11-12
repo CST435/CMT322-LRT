@@ -20,9 +20,35 @@ function notify(role, text, href) {
 function nearestStation(lat, lng) {
   return STATIONS.map(s => ({ s, d: (s.lat - lat) ** 2 + (s.lng - lng) ** 2 })).sort((a, b) => a.d - b.d)[0].s;
 }
+function fmt12(hm) {
+  if (!hm) return '';
+  const [h, m] = hm.split(':').map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+}
+function fmtHappened(h) { return h ? `${fmtDate(h.date)}, ${fmt12(h.from)} to ${fmt12(h.to)}` : '-'; }
+function timePick(id, label, value) {
+  let [h, m] = value ? value.split(':').map(Number) : [NaN, NaN];
+  const ap = isNaN(h) ? '' : (h < 12 ? 'am' : 'pm');
+  const h12 = isNaN(h) ? '' : (h % 12 || 12);
+  return `<div class="time-pick" role="group" aria-labelledby="${id}-lbl"><span class="sr-only" id="${id}-lbl">${esc(label)}</span>
+    <select id="${id}-h" aria-label="${esc(label)}: hour"><option value="">Hour</option>${[...Array(12)].map((_, i) => `<option ${h12 === i + 1 ? 'selected' : ''}>${i + 1}</option>`).join('')}</select>
+    <span aria-hidden="true">:</span>
+    <select id="${id}-m" aria-label="${esc(label)}: minutes">${['00', '15', '30', '45'].map(x => `<option ${!isNaN(m) && String(m).padStart(2, '0') === x ? 'selected' : ''}>${x}</option>`).join('')}</select>
+    <select id="${id}-ap" aria-label="${esc(label)}: am or pm"><option value="">am/pm</option><option ${ap === 'am' ? 'selected' : ''}>am</option><option ${ap === 'pm' ? 'selected' : ''}>pm</option></select></div>`;
+}
+function readTime(id) {
+  const h = val(id + '-h'), m = val(id + '-m'), ap = val(id + '-ap');
+  if (!h || !ap) return '';
+  const hh = (Number(h) % 12) + (ap === 'pm' ? 12 : 0);
+  return `${String(hh).padStart(2, '0')}:${m}`;
+}
+function reporterOf(c) { return REPORTERS[c.reporter] || { uid: c.reporter, name: 'Registered user' }; }
+function msgList(items, who) {
+  return items.length ? `<ul class="msg-list">${items.map(r => `<li class="msg"><p class="msg-head"><strong>${esc(r[who])}</strong> <span>${esc(fmtDate(r.date))}${r.time ? `, ${esc(fmt12(r.time))}` : ''}</span></p><p>${esc(r.text)}</p></li>`).join('')}</ul>` : '';
+}
 function replyThread(replies) {
   if (!replies.length) return '<p class="muted small" style="margin:8px 0 0">No reply yet. We aim to reply within 3 working days.</p>';
-  return `<div class="stack" style="margin-top:12px">${replies.map(r => `<div class="callout" style="margin:0"><strong>${esc(r.from)}</strong> <span class="muted small">&middot; ${esc(fmtDate(r.date))}</span><p style="margin:4px 0 0">${esc(r.text)}</p></div>`).join('')}</div>`;
+  return `<h3 class="sub-h">Replies</h3>${msgList(replies, 'from')}`;
 }
 
 /* A modal dialog that can ask for a reason. Resolves to the reason text (or '') when confirmed, null when cancelled. */
@@ -134,7 +160,7 @@ function dashAdmin() {
     ...high.map(g => [`High priority: ${g.items.length} open ${g.type} reports in ${areaName(g.area)}`, '#/concern-summary', 'View feedback summary', 'red']),
     ...closed.map(b => [`Business temporarily closed: ${b.name}, ${areaName(b.area)}`, '#/business-summary', 'View summary', 'red'])
   ];
-  const html = head({ crumbs: [['Overview Dashboard']], title: 'Overview Dashboard', desc: 'Key figures for the Mutiara Line works and what needs your attention.' }) +
+  const html = head({ crumbs: [['Dashboard']], title: 'Dashboard', desc: 'Key figures for the Mutiara Line works and what needs your attention.' }) +
   body(`<div class="grid g4">
       ${statCard('#/moderate', activeNotices().length, 'Active announcements', `${outdated.length} outdated`)}
       ${statCard('#/concern-summary', openRep.length, 'Open concern reports', `${CONCERNS.length} in total`, openRep.length ? 'warn' : 'ok')}
@@ -143,7 +169,7 @@ function dashAdmin() {
     </div>
     <section class="section"><h2>Needs your attention</h2>
       <ul class="task-list">${attention.map(([t, href, lbl, tone]) => `<li><span class="badge tone-${tone}">${tone === 'red' ? 'Urgent' : 'To do'}</span><span class="grow">${esc(t)}</span><a class="btn btn-secondary btn-sm" href="${href}">${esc(lbl)}</a></li>`).join('') || '<li>Nothing needs your attention.</li>'}</ul></section>`);
-  return { title: 'Overview Dashboard', html };
+  return { title: 'Dashboard', html };
 }
 
 /* ---------- Profile & notifications ---------- */
@@ -224,19 +250,37 @@ function pageMyAreas() {
 
 function pageMyReports() {
   const list = myReports().slice().sort((a, b) => b.date.localeCompare(a.date));
-  const html = head({ crumbs: [['Your Tickets']], title: 'Your Tickets', desc: 'Problems you have reported, where each one is up to, and our replies.',
-    action: `<a class="btn" href="#/report">${icon('plus')}Report a new problem</a>` }) +
-  body(list.length ? `<div class="stack">${list.map(r => `<article class="card">
-      <div class="section-head" style="margin-bottom:6px"><h2 style="font-size:1.15rem">${esc(r.type)}: ${esc(r.location)}</h2>${badge(REPORT_STATUS[r.status])}</div>
-      <p class="small muted" style="margin:0 0 8px">Reference ${esc(r.ref)} &middot; sent ${esc(fmtDate(r.date))} &middot; ${esc(areaName(r.area))}</p>
-      <p style="margin:0">${esc(r.desc)}</p>${replyThread(r.replies)}</article>`).join('')}</div>`
+  const tabs = [['all', 'All'], ['received', 'Received'], ['review', 'Under review'], ['resolved', 'Closed']];
+  const card = r => `<article class="card ticket" data-st="${r.status}">
+      <div class="section-head" style="margin-bottom:12px"><h2 style="font-size:var(--fs-h3)">${esc(r.type)}: ${esc(r.location)}</h2>${badge(REPORT_STATUS[r.status])}</div>
+      <p class="ticket-ref"><span><strong>Reference ID:</strong> ${esc(r.ref)}</span><span class="sep" aria-hidden="true">|</span><span><strong>Submitted on:</strong> ${esc(fmtDate(r.date))}</span></p>
+      <dl class="dl ticket-dl">
+        <dt>Category</dt><dd>${esc(r.type)}</dd>
+        <dt>Location</dt><dd>${esc(r.location)}, ${esc(areaName(r.area))}</dd>
+        <dt>Happened on</dt><dd>${esc(fmtHappened(r.happened))}</dd>
+      </dl>
+      <div class="issue-box"><h3 class="sub-h">Issue description</h3><p>${esc(r.desc)}</p></div>
+      ${replyThread(r.replies)}</article>`;
+  const html = head({ crumbs: [['Your Tickets']], title: 'Your Tickets',
+    action: `<a class="btn" href="#/report">Report a new problem</a>` }) +
+  body(list.length ? `<div class="tabs" role="group" aria-label="Show tickets">${tabs.map(([k, l], i) => `<button type="button" class="tab" data-tab="${k}" aria-pressed="${i === 0}">${l} <span class="n">${k === 'all' ? list.length : list.filter(r => r.status === k).length}</span></button>`).join('')}</div>
+    <div class="stack" id="tk-list">${list.map(card).join('')}</div><p class="empty" id="tk-none" hidden>No tickets with this status.</p>`
     : `<p class="empty">You have no tickets yet. <a href="#/report">Report a problem</a></p>`);
-  return { title: 'Your Tickets', html };
+  function after() {
+    $$('[data-tab]').forEach(b => b.addEventListener('click', () => {
+      const k = b.dataset.tab;
+      $$('[data-tab]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+      let shown = 0;
+      $$('#tk-list .ticket').forEach(t => { t.hidden = k !== 'all' && t.dataset.st !== k; if (!t.hidden) shown++; });
+      $('#tk-none').hidden = shown > 0;
+    }));
+  }
+  return { title: 'Your Tickets', html, after };
 }
 
 /* ---------- Report a Problem (5 steps) ---------- */
 function pageReport() {
-  S.report = { step: 1, type: '', desc: '', when: '', station: '', lat: null, lng: null, landmark: '', photos: [], email: '' };
+  S.report = { step: 1, type: '', desc: '', when: { date: '', from: '', to: '' }, station: '', lat: null, lng: null, landmark: '', photos: [], email: '' };
   const html = head({ crumbs: [['Report a Problem']], title: 'Report a problem', desc: 'Tell us about noise, dust, blocked access, unsafe walkways or other problems from the works. It takes about 3 minutes.' }) +
     body('<div id="rp" class="form" style="max-width:760px"></div>');
   return { title: 'Report a Problem', html, after: () => reportStep() };
@@ -255,7 +299,12 @@ function reportStep(focus) {
       ${CONCERN_TYPES.map((t, i) => `<label class="choice choice-card"><input type="radio" name="rp-type" ${i === 0 ? 'id="rp-type"' : ''} value="${esc(t)}" ${R.type === t ? 'checked' : ''}><span><strong>${esc(t)}</strong></span></label>`).join('')}</fieldset>`;
   } else if (R.step === 2) {
     inner = `${textareaField({ id: 'rp-desc', label: 'What is the problem?', required: true, value: R.desc })}
-      ${inputField({ id: 'rp-when', label: 'When did it happen?', value: R.when })}`;
+      <fieldset class="field"><legend>When did it happen?</legend>
+        <div class="when-date"><label for="rp-date" class="small">Date</label><input type="date" id="rp-date" max="${DEMO_TODAY}" value="${esc(R.when.date)}"></div>
+        <div class="when-row">
+          <div><span class="small label-sm">From</span>${timePick('rp-from', 'From', R.when.from)}</div>
+          <div><span class="small label-sm">To</span>${timePick('rp-to', 'To', R.when.to)}</div>
+        </div></fieldset>`;
   } else if (R.step === 3) {
     inner = `<div class="field"><span class="label">Where is the problem?</span>
       <span class="hint">Click the map to place a pin.</span>
@@ -273,7 +322,8 @@ function reportStep(focus) {
     inner = `<h2>Check your report</h2>
       <dl class="dl panel" style="margin-bottom:24px">
         <dt>Type of problem</dt><dd>${esc(R.type)} <button type="button" class="link-btn" data-goto="1">Change</button></dd>
-        <dt>Description</dt><dd>${esc(R.desc)}${R.when ? `<br><span class="muted">When: ${esc(R.when)}</span>` : ''} <button type="button" class="link-btn" data-goto="2">Change</button></dd>
+        <dt>Description</dt><dd>${esc(R.desc)} <button type="button" class="link-btn" data-goto="2">Change</button></dd>
+        <dt>Happened on</dt><dd>${esc(fmtHappened(R.when))} <button type="button" class="link-btn" data-goto="2">Change</button></dd>
         <dt>Location</dt><dd>${R.lat ? 'Pin on map, ' : ''}near ${esc(st.name)} station (${esc(areaName(st.area))})${R.landmark ? `<br>${esc(R.landmark)}` : ''} <button type="button" class="link-btn" data-goto="3">Change</button></dd>
         <dt>Photos or video</dt><dd>${R.photos.length ? `${R.photos.length} added` : 'None'} <button type="button" class="link-btn" data-goto="4">Change</button></dd>
       </dl>
@@ -310,7 +360,14 @@ function reportStep(focus) {
     e.preventDefault();
     const errs = [];
     if (R.step === 1) { const c = $('input[name=rp-type]:checked'); if (!c) errs.push({ id: 'rp-type', msg: 'Choose the kind of problem.' }); else R.type = c.value; }
-    if (R.step === 2) { R.desc = val('rp-desc'); R.when = val('rp-when'); if (R.desc.length < 10) errs.push({ id: 'rp-desc', msg: R.desc ? 'Tell us a little more, at least 10 letters.' : 'Describe the problem.' }); }
+    if (R.step === 2) {
+      R.desc = val('rp-desc'); R.when = { date: val('rp-date'), from: readTime('rp-from'), to: readTime('rp-to') };
+      if (R.desc.length < 10) errs.push({ id: 'rp-desc', msg: R.desc ? 'More description, at least 10 characters.' : 'Describe the problem.' });
+      if (!R.when.date) errs.push({ id: 'rp-date', msg: 'Choose the date it happened.' });
+      else if (R.when.date > DEMO_TODAY) errs.push({ id: 'rp-date', msg: 'The date cannot be in the future.' });
+      if (!R.when.from) errs.push({ id: 'rp-from-h', msg: 'Choose the start time (hour and am or pm).' });
+      if (!R.when.to) errs.push({ id: 'rp-to-h', msg: 'Choose the end time (hour and am or pm).' });
+    }
     if (R.step === 3) { R.station = val('rp-station'); R.landmark = val('rp-landmark'); if (!R.station && !R.lat) errs.push({ id: 'rp-station', msg: 'Place a pin on the map or choose the nearest station.' }); }
     if (R.step === 5 && !loggedIn()) { R.email = val('rp-email'); if (R.email && !validEmail(R.email)) errs.push({ id: 'rp-email', msg: 'Enter an email address in the right format, or leave it blank.' }); }
     if (!showErrors(form, errs)) return;
@@ -320,7 +377,7 @@ function reportStep(focus) {
     const next = Math.max(...CONCERNS.map(c => +c.ref.slice(-4))) + 1;
     const ref = `FP-CR-26-${String(next).padStart(4, '0')}`;
     CONCERNS.push({ ref, type: R.type, area: st.area, station: st.id, location: R.landmark || `Near ${st.name} station`, date: DEMO_TODAY, status: 'received',
-      reporter: loggedIn() ? user().id : 'guest', desc: R.desc + (R.when ? ` (When: ${R.when})` : ''), replies: [], photos: R.photos.length });
+      reporter: loggedIn() ? user().id : 'guest', desc: R.desc, happened: { ...R.when }, replies: [], photos: R.photos.length });
     notify('officer', `New concern report ${ref} (${R.type}, ${areaName(st.area)}).`, '#/concerns');
     cleanupMaps();
     el.innerHTML = `<div class="progress"><div class="progress-bar"><span style="width:100%"></span></div></div>
@@ -330,7 +387,7 @@ function reportStep(focus) {
       <ol><li>A project officer reads your report and checks the site.</li><li>We reply ${loggedIn() ? 'in Your Tickets and by email' : R.email ? `by email to ${esc(R.email)}` : 'if you call the hotline with your reference number'}.</li><li>The report is marked Resolved when the problem is fixed.</li></ol>
       <div class="btn-row">${loggedIn() ? `<a class="btn" href="#/tickets">${icon('list')}View your tickets</a>` : ''}<a class="btn btn-secondary" href="#/">${icon('map')}Back to the live map</a><button type="button" class="btn btn-secondary" id="rp-again">Report another problem</button></div>`;
     $('#rp-done').focus();
-    $('#rp-again').addEventListener('click', () => { S.report = { step: 1, type: '', desc: '', when: '', station: '', lat: null, lng: null, landmark: '', photos: [], email: '' }; reportStep(true); });
+    $('#rp-again').addEventListener('click', () => { S.report = { step: 1, type: '', desc: '', when: { date: '', from: '', to: '' }, station: '', lat: null, lng: null, landmark: '', photos: [], email: '' }; reportStep(true); });
   });
   if (focus) { const p = $('.progress p', el); if (p) { p.tabIndex = -1; p.focus(); } }
 }
@@ -342,7 +399,7 @@ function pagePremises() {
     action: `<a class="btn" href="#/premises/new">${icon('plus')}Add another premises</a>` }) +
   body(`<div class="grid g2">${mine.map(b => `<article class="card biz-card">
       <div>${badge(BIZ_STATUS[b.status])}</div><h3><a href="#/business/${b.id}">${esc(b.name)}</a></h3>
-      <div class="meta">${esc(b.address)}</div><p class="note">${esc(b.note)}</p>
+      <div class="meta">${esc(b.address)}</div>${bizNote(b) ? `<p class="note">${esc(bizNote(b))}</p>` : ''}
       <div class="btn-row card-foot"><a class="btn" href="#/premises/${b.id}">${icon('edit')}Update status and access</a><a class="btn btn-secondary" href="#/business/${b.id}">See directory page</a></div></article>`).join('')}
       <a class="card action-card" href="#/premises/new" style="border-style:dashed;border-top:4px solid var(--line);align-items:center;justify-content:center;text-align:center">${icon('plus')}<strong>Add another premises</strong><span>List another shop or branch.</span></a></div>`);
   return { title: 'My Premises', html };
@@ -363,6 +420,8 @@ function pagePremisesEdit(id) {
       <fieldset><legend>Status</legend><div class="big-options">
         ${opts.map(([k, l, d]) => `<label class="big-option tone-${BIZ_STATUS[k].tone}"><input type="radio" name="pe-status" value="${k}" ${b.status === k ? 'checked' : ''}>${icon(BIZ_STATUS[k].icon)}<span><strong>${l}</strong><span class="muted" style="color:var(--ink)">${d}</span></span></label>`).join('')}
       </div></fieldset>
+      <div class="field"><label for="pe-photo">Shop photo</label><span class="hint">Optional. A clear photo of your shopfront.</span>
+        <input type="file" id="pe-photo" accept="image/*"></div>
       ${textareaField({ id: 'pe-note', label: 'Message to customers', required: true, value: b.note, rows: 3 })}
       ${textareaField({ id: 'pe-route', label: 'Access route: how to get to you', value: b.howToGet, rows: 4 })}
       ${textareaField({ id: 'pe-park', label: 'Parking', value: b.parking, rows: 2 })}
@@ -370,7 +429,12 @@ function pagePremisesEdit(id) {
     </form>
     <aside><h2>Preview</h2><p class="small muted">This is how your card will look in the directory.</p><div id="pe-preview"></div></aside></div>`);
   function after() {
-    const read = () => ({ ...b,
+    let photo = b.photo || '';
+    $('#pe-photo').addEventListener('change', e => {
+      const f = e.target.files[0];
+      if (f && f.type.startsWith('image/')) { photo = URL.createObjectURL(f); preview(); }
+    });
+    const read = () => ({ ...b, photo,
       name: isNew ? (val('pe-name') || 'Your business name') : b.name,
       category: isNew ? (val('pe-cat') || 'Type of business') : b.category,
       station: isNew ? (val('pe-station') || 'komtar') : b.station,
@@ -404,7 +468,7 @@ function pagePremisesEdit(id) {
         BUSINESSES.push(nb);
         toast(`${nb.name} has been added to the directory.`);
       } else {
-        Object.assign(b, { status: p.status, note: p.note, howToGet: p.howToGet, parking: p.parking });
+        Object.assign(b, { status: p.status, note: p.note, howToGet: p.howToGet, parking: p.parking, photo: p.photo });
         toast(`${b.name} has been updated. Customers will see the change now.`);
       }
       go('#/premises');
@@ -586,56 +650,76 @@ function pageManageEdit(id) {
 }
 
 function pageConcerns() {
-  const html = head({ crumbs: [['Concern Reports']], title: 'Concern Reports', desc: 'Reports from the public, grouped by type and area. The biggest groups are shown first.' }) +
+  const html = head({ crumbs: [['Concern Reports']], title: 'Concern Reports' }) +
   body(`<div class="toolbar">
       ${selectField({ id: 'cr-area', label: 'Area', options: AREAS.map(a => [a.id, a.name]), placeholder: 'All areas' })}
+      ${selectField({ id: 'cr-type', label: 'Category', options: CONCERN_TYPES.map(t => [t, t]), placeholder: 'All categories' })}
       ${selectField({ id: 'cr-status', label: 'Status', options: Object.entries(REPORT_STATUS).map(([k, s]) => [k, s.label]), placeholder: 'Any status' })}
     </div><div id="cr-groups" class="stack"></div>`);
   function after() {
+    const confirmStep = (title, text) => askDialog({ title, text, confirmLabel: 'Confirm' }).then(v => v !== null);
+    function item(c) {
+      const rp = reporterOf(c);
+      return `<li class="cr-item">
+        <div class="cr-main">
+          <p class="cr-ref"><strong>${esc(c.ref)}</strong> &middot; ${esc(fmtDate(c.date))} &middot; ${esc(c.location)}</p>
+          <div class="cr-reporter"><span><strong>Reporter:</strong> ${esc(rp.name)}</span><span><strong>User ID:</strong> ${esc(rp.uid)}</span></div>
+          <div class="issue-box"><h3 class="sub-h">Issue description</h3><p>${esc(c.desc)}</p>
+            <p class="small muted" style="margin:8px 0 0">Happened on ${esc(fmtHappened(c.happened))}${c.photos ? ` &middot; ${c.photos} photo or video file(s) attached` : ''}</p></div>
+          <p class="cr-status"><strong>Current status:</strong> ${badge(REPORT_STATUS[c.status])}</p>
+          <details class="cr-details"><summary>Reply to the reporter (${c.replies.length} so far)</summary>
+            ${msgList(c.replies, 'from')}
+            <div class="field" style="margin:12px 0 8px"><label for="rep-${c.ref}" class="sr-only">Reply</label><textarea id="rep-${c.ref}" rows="3" placeholder="Write a reply to the reporter"></textarea></div>
+            <button type="button" class="btn btn-sm" data-reply="${c.ref}">Send reply</button></details>
+          <details class="cr-details"><summary>Internal remarks, staff only (${(c.internal || []).length})</summary>
+            ${msgList(c.internal || [], 'by')}
+            <div class="field" style="margin:12px 0 8px"><label for="int-${c.ref}" class="sr-only">Internal remark</label><textarea id="int-${c.ref}" rows="2" placeholder="Visible to staff only"></textarea></div>
+            <button type="button" class="btn btn-secondary btn-sm" data-internal="${c.ref}">Add remark</button></details>
+        </div>
+        <div class="cr-side"><label for="st-${c.ref}">Change status:</label>
+          <select id="st-${c.ref}" data-status="${c.ref}">
+            ${c.status === 'received' ? '<option value="" selected disabled>Select status</option>' : ''}
+            <option value="review" ${c.status === 'review' ? 'selected' : ''}>Under review</option>
+            <option value="resolved" ${c.status === 'resolved' ? 'selected' : ''}>Closed</option></select></div></li>`;
+    }
     function draw() {
-      const area = val('cr-area'), status = val('cr-status');
-      const groups = concernGroups(CONCERNS.filter(c => (!area || c.area === area) && (!status || c.status === status)));
-      $('#cr-groups').innerHTML = groups.length ? groups.map(g => `<section class="card">
-        <div class="section-head" style="margin-bottom:12px"><h2 style="font-size:1.2rem">${esc(g.type)} in ${esc(areaName(g.area))} <span class="muted" style="font-weight:400">(${g.items.length} ${g.items.length === 1 ? 'report' : 'reports'})</span></h2>
+      const area = val('cr-area'), type = val('cr-type'), status = val('cr-status');
+      const groups = concernGroups(CONCERNS.filter(c => (!area || c.area === area) && (!type || c.type === type) && (!status || c.status === status)));
+      $('#cr-groups').innerHTML = groups.length ? groups.map(g => `<section class="card cr-group">
+        <div class="section-head" style="margin-bottom:12px"><h2 style="font-size:var(--fs-h3)">${esc(g.type)} in ${esc(areaName(g.area))} <span class="muted" style="font-weight:400">(${g.items.length} ${g.items.length === 1 ? 'report' : 'reports'})</span></h2>
           ${g.items.length >= 3 ? badge({ tone: 'red', icon: 'warn', label: 'High priority' }) : ''}</div>
-        <ul class="task-list">${g.items.sort((a, b) => b.date.localeCompare(a.date)).map(c => `<li style="align-items:flex-start">
-          <span class="grow"><strong>${esc(c.ref)}</strong> &middot; ${esc(fmtDate(c.date))} &middot; ${esc(c.location)}<br>${esc(c.desc)}${c.photos ? `<br><span class="small muted">${icon('camera')} ${c.photos} photo or video file(s) attached</span>` : ''}
-            <details style="margin-top:8px"><summary class="small" style="cursor:pointer;color:var(--info)">Reply to the reporter (${c.replies.length} so far)</summary>
-              <div class="field" style="margin:8px 0"><label for="rep-${c.ref}" class="sr-only">Reply</label><textarea id="rep-${c.ref}" rows="3"></textarea></div>
-              <button type="button" class="btn btn-sm" data-reply="${c.ref}">Send reply</button></details>
-            <details style="margin-top:6px"><summary class="small" style="cursor:pointer;color:var(--info)">Internal remarks, staff only (${(c.internal || []).length})</summary>
-              ${(c.internal || []).map(r => `<p class="small" style="margin:6px 0"><strong>${esc(r.by)}</strong>, ${esc(fmtDate(r.date))}: ${esc(r.text)}</p>`).join('')}
-              <div class="field" style="margin:8px 0"><label for="int-${c.ref}" class="sr-only">Internal remark</label><textarea id="int-${c.ref}" rows="2"></textarea></div>
-              <button type="button" class="btn btn-secondary btn-sm" data-internal="${c.ref}">Add remark</button></details></span>
-          <span><label for="st-${c.ref}" class="small" style="display:block;font-weight:700">Status</label>
-            <select id="st-${c.ref}" data-status="${c.ref}" style="min-width:170px">${Object.entries(REPORT_STATUS).map(([k, s]) => `<option value="${k}" ${c.status === k ? 'selected' : ''}>${s.label}</option>`).join('')}</select>
-            <span style="display:block;margin-top:6px">${badge(REPORT_STATUS[c.status])}</span></span></li>`).join('')}</ul></section>`).join('')
+        <ul class="cr-list">${g.items.sort((a, b) => b.date.localeCompare(a.date)).map(item).join('')}</ul></section>`).join('')
         : '<p class="empty">No reports match these filters.</p>';
-      $$('[data-status]').forEach(s => s.addEventListener('change', () => {
-        const c = CONCERNS.find(x => x.ref === s.dataset.status); c.status = s.value;
+      $$('[data-status]').forEach(s => s.addEventListener('change', async () => {
+        const c = CONCERNS.find(x => x.ref === s.dataset.status), next = s.value;
+        const ok = await confirmStep(`Change status of ${c.ref}?`, `The status will change to <strong>${esc(REPORT_STATUS[next].label)}</strong> and the reporter will be told.`);
+        if (!ok) { s.value = c.status === 'received' ? '' : c.status; s.focus(); return; }
+        c.status = next;
         if (c.reporter === USERS.community.id) notify('community', `Your report ${c.ref} is now: ${REPORT_STATUS[c.status].label}.`, '#/tickets');
         toast(`${c.ref} marked as ${REPORT_STATUS[c.status].label}.`);
         draw();
         const again = $(`#st-${CSS.escape(c.ref)}`); if (again) again.focus();
       }));
-      $$('[data-reply]').forEach(b => b.addEventListener('click', () => {
+      $$('[data-reply]').forEach(b => b.addEventListener('click', async () => {
         const c = CONCERNS.find(x => x.ref === b.dataset.reply), t = $(`#rep-${CSS.escape(c.ref)}`);
         if (!t.value.trim()) { t.setAttribute('aria-invalid', 'true'); t.focus(); toast('Type a reply before sending.'); return; }
-        c.replies.push({ from: 'Project Officer', date: DEMO_TODAY, text: t.value.trim() });
+        if (!await confirmStep('Send this reply?', `The reporter of ${esc(c.ref)} will see this reply.`)) { b.focus(); return; }
+        c.replies.push({ from: 'Project Officer', date: DEMO_TODAY, time: new Date().toTimeString().slice(0, 5), text: t.value.trim() });
         if (c.status === 'received') c.status = 'review';
         if (c.reporter === USERS.community.id) notify('community', `Your report ${c.ref} has a new reply.`, '#/tickets');
         toast(`Reply sent for ${c.ref}.`);
         draw();
       }));
-      $$('[data-internal]').forEach(b => b.addEventListener('click', () => {
+      $$('[data-internal]').forEach(b => b.addEventListener('click', async () => {
         const c = CONCERNS.find(x => x.ref === b.dataset.internal), t = $(`#int-${CSS.escape(c.ref)}`);
         if (!t.value.trim()) { t.setAttribute('aria-invalid', 'true'); t.focus(); toast('Type a remark before adding it.'); return; }
-        (c.internal = c.internal || []).push({ by: USERS.officer.name, date: DEMO_TODAY, text: t.value.trim() });
-        toast(`Internal remark added to ${c.ref}. The reporter will not see it.`);
+        if (!await confirmStep('Add this internal remark?', 'Only staff can see internal remarks. The reporter will not see it.')) { b.focus(); return; }
+        (c.internal = c.internal || []).push({ by: USERS.officer.name, date: DEMO_TODAY, time: new Date().toTimeString().slice(0, 5), text: t.value.trim() });
+        toast(`Internal remark added to ${c.ref}.`);
         draw();
       }));
     }
-    ['cr-area', 'cr-status'].forEach(id => $('#' + id).addEventListener('change', draw));
+    ['cr-area', 'cr-type', 'cr-status'].forEach(id => $('#' + id).addEventListener('change', draw));
     draw();
   }
   return { title: 'Concern Reports', html, after };
@@ -691,7 +775,7 @@ function pageAccessReview(id) {
 /* ---------- Authority admin ---------- */
 function pageModerate() {
   const list = ANNOUNCEMENTS.filter(n => n.status !== 'draft').sort((a, b) => (a.status === 'removed') - (b.status === 'removed') || (timing(b) === 'ended') - (timing(a) === 'ended') || b.updated.localeCompare(a.updated));
-  const html = head({ crumbs: [['Moderate Announcements']], title: 'Moderate Announcements', desc: 'Check published notices. Notices that have ended are marked Outdated and can be removed.' }) +
+  const html = head({ crumbs: [['Announcements']], title: 'Announcements', desc: 'Check published notices. Notices that have ended are marked Outdated and can be removed.' }) +
   body(`<div class="table-wrap"><table class="table"><caption class="sr-only">Published announcements</caption>
     <thead><tr><th>Notice no.</th><th>Title</th><th>Area</th><th>Dates</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>${list.map(n => `<tr class="${n.status === 'removed' ? 'is-outdated' : ''}"><td>${esc(n.no)}</td><td><a href="#/notice/${n.id}">${esc(n.title)}</a>${n.removedReason ? `<br><span class="small muted">Removed: ${esc(n.removedReason)}</span>` : ''}</td>
@@ -710,7 +794,7 @@ function pageModerate() {
       render();
     }));
   }
-  return { title: 'Moderate Announcements', html, after };
+  return { title: 'Announcements', html, after };
 }
 
 function bars(rows) {
@@ -737,16 +821,28 @@ function pageConcernSummary() {
       <section class="card"><h2>By type of problem</h2>${bars(byType)}</section>
       <section class="card"><h2>By area</h2>${bars(byArea)}</section>
     </div>
-    <section class="card section"><h2>Reports per week</h2><p class="small muted">Week starting on Monday.</p>
-      <div class="cols" role="img" aria-label="Reports per week: ${perWeek.map(([w, v]) => `${fmtDate(w)}: ${v}`).join(', ')}">${perWeek.map(([, v]) => `<div class="col"><span class="v">${v}</span><span class="bar" style="height:${(v / wmax) * 85}%"></span></div>`).join('')}</div>
-      <div class="col-labels" aria-hidden="true">${perWeek.map(([w]) => `<span>${esc(fmtDate(w).replace(/ \d{4}$/, ''))}</span>`).join('')}</div></section>
-    <section class="section"><h2>Area and type</h2><div class="table-wrap"><table class="table"><caption class="sr-only">Number of reports by area and type</caption>
-      <thead><tr><th>Area</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr></thead>
+    <section class="card section"><div class="section-head" style="margin-bottom:4px"><h2 style="margin:0">Weekly Reports</h2>
+      <div class="week-filter">${selectField({ id: 'wk-from', label: 'From week', options: weeks.map(w => [w, fmtDate(w)]), value: weeks[0] })}${selectField({ id: 'wk-to', label: 'To week', options: weeks.map(w => [w, fmtDate(w)]), value: weeks[weeks.length - 1] })}</div></div>
+      <p class="small muted">Week starting on Monday.</p><div id="wk-chart"></div></section>
+    <section class="section"><h2>Feedback Summary by Area and Category</h2><div class="table-wrap"><table class="table"><caption class="sr-only">Number of reports by area and type</caption>
+      <thead><tr><th>Area / Category</th>${types.map(t => `<th class="num">${esc(t)}</th>`).join('')}<th class="num">Total</th></tr></thead>
       <tbody>${AREAS.map(a => { const row = types.map(t => CONCERNS.filter(c => c.area === a.id && c.type === t).length);
         return `<tr><th scope="row" style="background:#fff">${esc(a.name)}</th>${row.map(v => `<td class="num">${v >= 3 ? `<strong style="color:var(--red)">${v}</strong>` : v || '<span class="muted">0</span>'}</td>`).join('')}<td class="num"><strong>${row.reduce((x, y) => x + y, 0)}</strong></td></tr>`; }).join('')}
       <tr><th scope="row">Total</th>${types.map(t => `<td class="num"><strong>${CONCERNS.filter(c => c.type === t).length}</strong></td>`).join('')}<td class="num"><strong>${CONCERNS.length}</strong></td></tr></tbody></table></div>
       <p class="small muted" style="margin-top:8px">Numbers in red show 3 or more reports (high priority).</p></section>`);
-  return { title: 'Feedback Summary', html };
+  function after() {
+    const draw = () => {
+      let a = val('wk-from'), b = val('wk-to');
+      if (a > b) [a, b] = [b, a];
+      const rows = perWeek.filter(([w]) => w >= a && w <= b);
+      const mx = Math.max(1, ...rows.map(r => r[1]));
+      $('#wk-chart').innerHTML = `<div class="cols" role="img" aria-label="Reports per week: ${rows.map(([w, v]) => `${fmtDate(w)}: ${v}`).join(', ')}">${rows.map(([, v]) => `<div class="col"><span class="v">${v}</span><span class="bar" style="height:${(v / mx) * 85}%"></span></div>`).join('')}</div>
+        <div class="col-labels" aria-hidden="true">${rows.map(([w]) => `<span>${esc(fmtDate(w).replace(/ \d{4}$/, ''))}</span>`).join('')}</div>`;
+    };
+    ['wk-from', 'wk-to'].forEach(id => $('#' + id).addEventListener('change', draw));
+    draw();
+  }
+  return { title: 'Feedback Summary', html, after };
 }
 
 function pageBusinessSummary() {
