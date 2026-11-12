@@ -967,3 +967,15 @@ body.docked .scrim { display: none !important; }
 .biz-figure .biz-photo-lg { margin-bottom: 8px; }
 .photo-credit { font-size: var(--fs-label); color: var(--muted); }
 .photo-credit a { color: var(--muted); }
+
+
+/* Home: compact title so the map is visible without scrolling */
+.home-hero { padding: 24px 0 44px; }
+.home-hero h1 { font-size: clamp(1.75rem, 1rem + 1.8vw, 2.5rem); line-height: 1.15; margin: 0 0 6px; }
+.home-main { padding-top: 24px; }
+@media (max-width: 640px) { .home-hero { padding: 20px 0 40px; } }
+/* All page titles: same compact size as the home title */
+.page-head { padding: 24px 0 48px; }
+.page-head h1 { font-size: clamp(1.75rem, 1rem + 1.8vw, 2.5rem); line-height: 1.15; margin: 6px 0 6px; }
+.page-head p { font-size: var(--fs-body); }
+.page-body { padding-top: 32px; }
