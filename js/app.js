@@ -1004,9 +1004,9 @@ function pageLogin() {
       ${inputField({ id: 'l-email', label: 'Email address', type: 'email', required: true, attrs: 'autocomplete="email"' })}
       <div class="field"><label for="l-pw">Password</label>
         <div class="pw-wrap"><input type="password" id="l-pw" autocomplete="current-password"><button type="button" class="btn btn-secondary" id="pw-toggle" aria-controls="l-pw" aria-pressed="false">Show password</button></div></div>
-      <p><a href="#/forgot">Forgot password?</a></p>
       <div class="form-actions"><button class="btn" type="submit">${icon('login')}Log in</button></div>
-      <p style="margin-top:20px">No account yet? <a href="#/register">Register</a></p>
+      <p style="margin-top:20px"><a href="#/forgot">Forgot password?</a></p>
+      <p>No account yet? <a href="#/register">Register</a></p>
     </form>
     <aside class="panel"><h2>Sign in as</h2>
       <div class="stack">${demo.map(r => `<button type="button" class="btn btn-secondary btn-block" data-demo="${r}" style="justify-content:flex-start">${icon('user')}${esc(ROLES[r])}<span class="small muted" style="margin-left:auto;font-weight:400">${esc(USERS[r].name.split(' ')[0])}</span></button>`).join('')}</div>
