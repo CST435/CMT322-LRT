@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import is_supabase_configured
+from app.routers import auth as auth_router
 
 app = FastAPI(
     title="FuturePenang API",
@@ -36,8 +37,8 @@ async def add_security_headers(request: Request, call_next):
     return response
 
 
-# 3. Module routers will be registered here one by one:
-# Step 2 -> Module 1: User Management, Sessions & Notifications (auth router)
+# 3. Module routers registered one by one:
+app.include_router(auth_router.router)  # Module 1: User Management, Sessions & Notifications
 # Step 3 -> Module 2: Construction Info & Announcements + Map Pins
 # Step 4 -> Module 3: Concern & Feedback Management + Analytics
 # Step 5 -> Module 4: Business Support & Access Requests
