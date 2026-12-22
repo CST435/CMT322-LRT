@@ -1,0 +1,142 @@
+"""Basic security helpers: bcrypt hashing, XSS cleaning, HttpOnly sessions, and RBAC."""
+
+import re
+import secrets
+import time
+
+import bcrypt
+from fastapi import Depends, HTTPException, Request, Response
+
+from app.config import settings
+from app.database import get_supabase
+
+COOKIE_NAME = "fp_session"
+SESSIONS: dict[str, dict] = {}      # {session_id: {"user_id": str, "last_active": float}}
+RESET_TOKENS: dict[str, dict] = {}  # {token: {"user_id": str, "expires": float}}
+
+
+# 1. Password hashing (bcrypt with automatic random salt)
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+
+def verify_password(password: str, hashed: str) -> bool:
+    return bcrypt.checkpw(password.encode(), hashed.encode())
+
+
+# 2. Input sanitization (XSS defense)
+def clean_text(text: str | None) -> str:
+    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", text or "", flags=re.I | re.S)
+    return re.sub(r"<[^>]+>", "", text).strip()
+
+
+# 3. Server-side session cookies (HttpOnly + Secure in production)
+def _cookie_opts() -> dict:
+    """ 
+    (Browsers only delete a cookie if `delete_cookie` uses the same `path`, `secure`, and `samesite` as `set_cookie`.)
+
+    Returns:
+        dict: a small dictionary of cookie settings (`secure`, `samesite`, `path`); 
+        so both `create_session()` and `delete_session()` use the **exact same cookie attributes**.
+    """
+    return {
+        "secure": settings.IS_PRODUCTION,
+        "samesite": "none" if settings.IS_PRODUCTION else "lax",
+        "path": "/",
+    }
+
+
+def create_session(user_id: str, response: Response) -> None:
+    sid = secrets.token_urlsafe(32) # Generate a secure random session ID
+    SESSIONS[sid] = {"user_id": user_id, "last_active": time.time()}
+    response.set_cookie(COOKIE_NAME, sid, httponly=True, **_cookie_opts())
+
+
+def delete_session(request: Request, response: Response) -> None:
+    """This function is for logout. Removes `sid` from `SESSIONS` and deletes the `fp_session` cookie from the browser.
+
+    Args:
+        request (Request): FastAPI request object containing cookies and headers.
+        response (Response): response object to set the cookie deletion.
+    """
+    sid = request.cookies.get(COOKIE_NAME)
+    if sid:
+        SESSIONS.pop(sid, None) # Remove the session from the server-side store
+    response.delete_cookie(COOKIE_NAME, **_cookie_opts())
+
+
+def revoke_user_sessions(user_id: str) -> None:
+    """Admin deactivate users account. Remove all active sessions for that user so they are logged out immediately.
+
+    Args:
+        user_id (str): The user_id of the user whose sessions are to be revoked.
+    """
+    for sid in [k for k, v in SESSIONS.items() if v["user_id"] == user_id]:
+        SESSIONS.pop(sid, None)
+
+
+# 4. Authentication & RBAC dependencies
+def get_current_user(request: Request) -> dict:
+    """Get the current user based on the session.
+
+    Args:
+        request (Request): FastAPI request object containing cookies and headers.
+
+    Raises:
+        HTTPException: not authenticated
+        HTTPException: session timed out
+        HTTPException: account not found in Supabase
+        HTTPException: account not active due to status (DEACTIVATED, REJECTED, or PENDING for PROJECT_OFFICER)
+
+    Returns:
+        dict: User dictionary containing user details from Supabase.
+    """
+    sid = request.cookies.get(COOKIE_NAME)
+    session = SESSIONS.get(sid) if sid else None
+    if not session:
+        raise HTTPException(401, "Not authenticated. Please log in.")
+
+    if time.time() - session["last_active"] > settings.SESSION_IDLE_MINUTES * 60:
+        SESSIONS.pop(sid, None)
+        raise HTTPException(401, "Session timed out due to inactivity. Please log in again.")
+
+    res = get_supabase().table("users").select("*").eq("user_id", session["user_id"]).limit(1).execute()
+    if not res.data:
+        SESSIONS.pop(sid, None)
+        raise HTTPException(401, "Account not found.")
+
+    user = res.data[0]
+    if user["account_status"] in ("DEACTIVATED", "REJECTED") or (
+        user["role"] == "PROJECT_OFFICER" and user["account_status"] == "PENDING"
+    ):
+        SESSIONS.pop(sid, None)
+        raise HTTPException(403, "Your account is not active.")
+
+    session["last_active"] = time.time()
+    return user
+
+
+def get_optional_user(request: Request) -> dict | None:
+    """This function returns None for guests & returns the user dict if they are logged in.
+    This is needed for **public pages** (like Announcements or the Business Directory) 
+    where guests can view public data, while logged-in Project Officers might also see drafts or extra details.
+
+    Args:
+        request (Request): FastAPI request object containing cookies and headers.
+
+    Returns:
+        dict | None: The user dictionary if the user is logged in, otherwise None.
+    """
+    try:
+        return get_current_user(request)
+    except HTTPException:
+        return None
+
+
+def require_role(*roles: str):
+    def check(user: dict = Depends(get_current_user)) -> dict:
+        if user["role"] not in roles or user["account_status"] != "APPROVED":
+            raise HTTPException(403, "You do not have permission to access this resource.")
+        return user
+
+    return check
