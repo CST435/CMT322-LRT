@@ -1,7 +1,7 @@
 /* FuturePenang prototype: core (router, top bar, menu, maps, shared helpers) and public pages.
    Account pages for each role are in pages-account.js. */
 
-const S = { role: 'guest', maps: [], watchId: null, loginNext: null, report: null, menuOpen: false };
+const S = { role: 'guest', user: null, notifications: [], maps: [], watchId: null, loginNext: null, report: null, menuOpen: false };
 
 /* ---------- Small helpers ---------- */
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -11,19 +11,21 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 function fmtDate(iso, long) {
+  if (!iso) return '-';
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
   return `${d} ${(long ? MONTHS_LONG : MONTHS)[m - 1]} ${y}`;
 }
 function fmtTime(iso) {
+  if (!iso) return '-';
   const [h, mi] = iso.slice(11, 16).split(':').map(Number);
   return `${h % 12 || 12}:${String(mi).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
 }
 function fmtDateTime(iso) { return `${fmtDate(iso)}, ${fmtTime(iso)}`; }
 function fmtRange(a, b) { return `${fmtDate(a)} to ${fmtDate(b)}`; }
-function isoToday() { return DEMO_TODAY; }
-function nowStamp() { return `${DEMO_TODAY}T${new Date().toTimeString().slice(0, 5)}`; }
+function isoToday() { return new Date().toISOString().slice(0, 10); }
+function nowStamp() { return new Date().toISOString().slice(0, 16); }
 
-function user() { return USERS[S.role] || null; }
+function user() { return S.user; }
 function loggedIn() { return S.role !== 'guest'; }
 function initials(name) {
   return name.split(/\s+/).filter(w => !/^(bin|binti|a\/l|a\/p)$/i.test(w)).slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -33,7 +35,7 @@ function station(id) { return STATIONS.find(s => s.id === id); }
 function stationName(id) { const s = station(id); return s ? `${s.name} station` : ''; }
 function bizById(id) { return BUSINESSES.find(b => b.id === id); }
 function noticeById(id) { return ANNOUNCEMENTS.find(n => n.id === id); }
-function unreadCount() { return (NOTIFICATIONS[S.role] || []).filter(n => !n.read).length; }
+function unreadCount() { return (S.notifications || []).filter(n => !n.is_read).length; }
 function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
 /* ---------- Icons (simple line icons) ---------- */
@@ -110,7 +112,7 @@ const REQ_STATUS = {
 };
 function badge(s) { return `<span class="badge tone-${s.tone}">${icon(s.icon)}${esc(s.label)}</span>`; }
 function typeBadge(type) { const t = NOTICE_TYPES[type]; return badge({ tone: t.tone, icon: t.icon, label: t.label }); }
-function timing(n) { if (n.end < DEMO_TODAY) return 'ended'; if (n.start > DEMO_TODAY) return 'soon'; return 'now'; }
+function timing(n) { if (n.status === 'outdated' || n.end < isoToday()) return 'ended'; if (n.start > isoToday()) return 'soon'; return 'now'; }
 function timingBadge(n) {
   const t = timing(n);
   if (t === 'now') return badge({ tone: 'dark', icon: 'clock', label: 'In effect now' });
@@ -118,7 +120,7 @@ function timingBadge(n) {
   return badge({ tone: 'grey', icon: 'check', label: 'Ended' });
 }
 function activeNotices() {
-  return ANNOUNCEMENTS.filter(n => n.status === 'published' && n.end >= DEMO_TODAY)
+  return ANNOUNCEMENTS.filter(n => n.status === 'published' && n.end >= isoToday())
     .sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
 }
 function noticeNumbers() { const m = {}; activeNotices().forEach((n, i) => { m[n.id] = i + 1; }); return m; }
@@ -283,21 +285,12 @@ function renderChrome() {
       <li><button type="button" class="nav-link as-button" id="logout-btn">${icon('logout')}<span>Log out</span></button></li>
     </ul></div>` : '';
   $('#menu-panel').innerHTML = `${top}<div class="menu-section"><ul class="nav-list">${pages}</ul></div>${account}
-    <div class="menu-section"><h2><label for="view-as">View as</label></h2>
-      <select id="view-as" class="menu-select">${Object.entries(ROLES).map(([k, l]) => `<option value="${k}" ${k === S.role ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
     <div class="menu-section menu-contact"><h2>Need help?</h2>
       <div>Hotline</div><a class="hotline" href="tel:1800000000">${HOTLINE}</a>
       <p class="small" style="margin:6px 0 10px">${OFFICE_HOURS}</p>
       <a href="#/help">FAQ</a></div>`;
   const lo = $('#logout-btn');
   if (lo) lo.addEventListener('click', logout);
-  $('#view-as').addEventListener('change', e => switchRole(e.target.value));
-}
-function switchRole(role) {
-  S.role = role;
-  toast(`Now viewing as ${ROLES[S.role]}.`);
-  const r = resolve(parseHash().parts);
-  if (allowed(r) && r.key !== 'login' && r.key !== 'register') render(); else go(S.role === 'guest' ? '#/' : landingFor(S.role));
 }
 
 function openMenu() {
@@ -337,21 +330,28 @@ function menuKeys(e) {
   else if (!e.shiftKey && (i === items.length - 1 || i === -1)) { e.preventDefault(); items[0].focus(); }
 }
 
-/* ---------- Sign in / out (demo only) ---------- */
+/* ---------- Sign in / out (FastAPI HttpOnly session) ---------- */
 function landingFor(role) {
   if (role === 'businessPending') return '#/account-status';
   if (role === 'guest' || role === 'community' || role === 'business') return '#/';
   return '#/dashboard';
 }
-function signIn(role) {
-  S.role = role;
+async function loginWithApi(email, password) {
+  const data = await api('/api/auth/login', { method: 'POST', body: { email, password } });
+  S.user = mapUser(data.user);
+  S.role = roleFromUser(data.user);
+  await Promise.all([loadAnnouncements(), loadNotifications()]);
   const next = S.loginNext; S.loginNext = null;
-  toast(`Logged in as ${USERS[role].name} (${ROLES[role]})`);
-  go(next && !/login|register/.test(next) ? next : landingFor(role));
+  toast(`Logged in as ${S.user.name} (${ROLES[S.role]})`);
+  go(next && !/login|register/.test(next) ? next : landingFor(S.role));
 }
-function logout() {
+async function logout() {
+  try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* already logged out */ }
+  S.user = null;
   S.role = 'guest';
+  S.notifications = [];
   closeMenu(false);
+  try { await loadAnnouncements(); } catch (e) { /* ignore offline */ }
   toast('You have logged out.');
   go('#/');
 }
@@ -561,7 +561,7 @@ function render() {
   S.rendered = true;
 }
 
-function start() {
+async function start() {
   $('#footer-hotline').textContent = HOTLINE;
   $('#footer-hours').textContent = OFFICE_HOURS;
   $('#footer-address').innerHTML = esc(OFFICE_ADDRESS).replace('FuturePenang, ', 'FuturePenang,<br>');
@@ -582,6 +582,12 @@ function start() {
   window.addEventListener('hashchange', render);
   DESKTOP.addEventListener('change', applyDock);
   window.addEventListener('resize', () => { if (S.menuOpen) document.documentElement.style.setProperty('--menu-top', Math.max(0, $('#topbar').getBoundingClientRect().bottom) + 'px'); });
+  try {
+    await loadSession();
+    await loadAnnouncements();
+  } catch (e) {
+    toast('Could not reach the backend API. Make sure FastAPI is running on port 8000.');
+  }
   render();
   applyDock();
 }
@@ -628,7 +634,7 @@ function bizCard(b) {
 /* ---------- Home (live map) ---------- */
 function pageHome() {
   const list = activeNotices();
-  const last = ANNOUNCEMENTS.filter(n => n.status === 'published').map(n => n.updated).sort().pop();
+  const last = ANNOUNCEMENTS.filter(n => n.status === 'published' || n.status === 'outdated').map(n => n.updated).filter(Boolean).sort().pop();
   const count = t => list.filter(n => t === 'all' || n.type === t).length;
   const filters = [['all', 'All notices'], ['closure', 'Road closures'], ['detour', 'Detours'], ['walkway', 'Walkway changes'], ['schedule', 'Work schedules']];
   const items = list.map((n, i) => `<li id="ni-${n.id}" data-type="${n.type}">
@@ -651,7 +657,7 @@ function pageHome() {
   const html = `
   <section class="home-hero"><div class="wrap">
     <h1 tabindex="-1">Announcements &amp; Notices</h1>
-    <p class="hero-updated">Updated ${esc(fmtDateTime(last))}</p>
+    <p class="hero-updated">${last ? `Updated ${esc(fmtDateTime(last))}` : 'No published notices yet'}</p>
   </div></section>
   <div class="wrap home-main">
     <div class="filters" role="group" aria-label="Show notices">
@@ -784,7 +790,7 @@ function pageNews(q) {
     const okWhen = (n, w) => w === 'all' ? timing(n) !== 'ended' : timing(n) === w;
     function base() {
       const area = val('f-area'), type = val('f-type');
-      return ANNOUNCEMENTS.filter(n => n.status === 'published' && (!area || n.area === area) && (!type || n.type === type));
+      return ANNOUNCEMENTS.filter(n => (n.status === 'published' || n.status === 'outdated') && (!area || n.area === area) && (!type || n.type === type));
     }
     function items() {
       return base().filter(n => okWhen(n, when)).sort((a, b) => a.start.localeCompare(b.start));
@@ -845,22 +851,29 @@ function pageNotice(id) {
       <h2>What is happening</h2><p>${esc(n.details)}</p>
       <h2>Alternative route</h2><div class="callout">${icon('route')} ${esc(n.altRoute)}</div>
       <h2>Attachments</h2>
-      ${n.attachments.length ? `<ul class="file-list">${n.attachments.map((f, i) => `<li>${icon('file')}<span style="flex:1">${esc(f.name)} <span class="muted small">(${esc(f.size)})</span></span><button type="button" class="btn btn-secondary btn-sm" data-att="${i}">${icon('download')}Download</button></li>`).join('')}</ul>` : '<p class="muted">No attachments for this notice.</p>'}
+      <div id="d-atts"><p class="muted">Loading attachments...</p></div>
       ${canReport() ? `<p style="margin-top:20px"><a href="#/report">Report a problem with these works</a></p>` : ''}
     </div>`);
   function after() {
     const m = makeMap('d-map', { center: [n.lat, n.lng], zoom: 15 });
     drawLine(m);
     L.marker([n.lat, n.lng], { icon: numIcon(noticeNumbers()[n.id] || '&#8211;', n.type, true), title: n.title }).addTo(m).bindPopup(esc(n.location));
-    $$('[data-att]').forEach(b => b.addEventListener('click', () => {
-      const f = n.attachments[+b.dataset.att];
-      const text = `FuturePenang\n\n${f.name}\nNotice ${n.no}: ${n.title}\nLocation: ${n.location}\nDates: ${fmtRange(n.start, n.end)}\nHours: ${n.hours}\n\n${n.details}\n\nAlternative route: ${n.altRoute}\n`;
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-      a.download = f.name.replace(/\.pdf$/i, '') + '.txt';
-      document.body.appendChild(a); a.click(); a.remove();
-      toast(`Downloaded "${f.name}".`);
-    }));
+    api(`/api/announcements/${encodeURIComponent(id)}`)
+      .then(data => {
+        const atts = (data.attachments || []).map(f => ({
+          id: f.file_id, name: f.file_name, size: f.file_size, type: f.file_type, url: f.file_url
+        }));
+        n.attachments = atts;
+        const box = $('#d-atts');
+        if (!box) return;
+        box.innerHTML = atts.length
+          ? `<ul class="file-list">${atts.map(f => `<li>${icon('file')}<span style="flex:1">${esc(f.name)} <span class="muted small">(${esc(f.size)})</span></span><a class="btn btn-secondary btn-sm" href="${esc(f.url)}" target="_blank" rel="noopener">${icon('download')}Download</a></li>`).join('')}</ul>`
+          : '<p class="muted">No attachments for this notice.</p>';
+      })
+      .catch(() => {
+        const box = $('#d-atts');
+        if (box) box.innerHTML = '<p class="muted">No attachments for this notice.</p>';
+      });
   }
   return { title: n.title, html, after };
 }
@@ -948,7 +961,12 @@ function pageBusiness(id) {
 
 /* ---------- Log in / Register / Forgot ---------- */
 function pageLogin() {
-  const demo = ['community', 'business', 'businessPending', 'officer', 'admin'];
+  const demo = [
+    ['community', 'meiling.tan@example.com'],
+    ['business', 'faizal.rahman@example.com'],
+    ['officer', 'nurul.huda@futurepenang.example'],
+    ['admin', 'rajesh.kumar@futurepenang.example']
+  ];
   const html = head({ crumbs: [['Log in']], title: 'Log in', desc: 'Log in to get alerts, follow your reports and manage your premises.' }) +
   body(`<div class="two-col"><form class="form" id="login-form" novalidate>
       ${inputField({ id: 'l-email', label: 'Email address', type: 'email', required: true, attrs: 'autocomplete="email"' })}
@@ -959,27 +977,31 @@ function pageLogin() {
       <p>No account yet? <a href="#/register">Register</a></p>
     </form>
     <aside class="panel"><h2>Sign in as</h2>
-      <div class="stack">${demo.map(r => `<button type="button" class="btn btn-secondary btn-block" data-demo="${r}" style="justify-content:flex-start">${icon('user')}${esc(ROLES[r])}<span class="small muted" style="margin-left:auto;font-weight:400">${esc(USERS[r].name.split(' ')[0])}</span></button>`).join('')}</div>
+      <p class="small muted" style="margin:0 0 12px">Demo accounts use real API login (password: Password123!).</p>
+      <div class="stack">${demo.map(([r, em]) => `<button type="button" class="btn btn-secondary btn-block" data-demo-email="${em}" style="justify-content:flex-start">${icon('user')}${esc(ROLES[r])}<span class="small muted" style="margin-left:auto;font-weight:400">${esc(USERS[r].name.split(' ')[0])}</span></button>`).join('')}</div>
     </aside></div>`);
   function after() {
+    const f = $('#login-form');
     $('#pw-toggle').addEventListener('click', e => {
       const i = $('#l-pw'); const show = i.type === 'password';
       i.type = show ? 'text' : 'password';
       e.currentTarget.textContent = show ? 'Hide password' : 'Show password';
       e.currentTarget.setAttribute('aria-pressed', String(show));
     });
-    $$('[data-demo]').forEach(b => b.addEventListener('click', () => signIn(b.dataset.demo)));
-    $('#login-form').addEventListener('submit', e => {
+    $$('[data-demo-email]').forEach(b => b.addEventListener('click', async () => {
+      try { await loginWithApi(b.dataset.demoEmail, 'Password123!'); }
+      catch (err) { showErrors(f, [{ id: 'l-email', msg: err.message }]); }
+    }));
+    f.addEventListener('submit', async e => {
       e.preventDefault();
-      const f = e.currentTarget, email = val('l-email'), pw = $('#l-pw').value;
+      const email = val('l-email'), pw = $('#l-pw').value;
       const errs = [];
       if (!email) errs.push({ id: 'l-email', msg: 'Enter your email address.' });
       else if (!validEmail(email)) errs.push({ id: 'l-email', msg: 'Enter an email address in the right format, like name@example.com.' });
       if (!pw) errs.push({ id: 'l-pw', msg: 'Enter your password.' });
       if (!showErrors(f, errs)) return;
-      const role = Object.keys(USERS).find(r => USERS[r].email.toLowerCase() === email.toLowerCase());
-      if (!role) { showErrors(f, [{ id: 'l-email', msg: 'The email or password is not right. Check them and try again. Or use the "Sign in as" buttons.' }]); return; }
-      signIn(role);
+      try { await loginWithApi(email, pw); }
+      catch (err) { showErrors(f, [{ id: 'l-email', msg: err.message }]); }
     });
   }
   return { title: 'Log in', html, after };
@@ -1007,7 +1029,7 @@ function pageRegister() {
       const v = $('input[name=r-role]:checked').value;
       $('#r-biz').hidden = v !== 'business'; $('#r-off').hidden = v !== 'officer';
     }));
-    $('#reg-form').addEventListener('submit', e => {
+    $('#reg-form').addEventListener('submit', async e => {
       e.preventDefault();
       const f = e.currentTarget, role = ($('input[name=r-role]:checked') || {}).value;
       const errs = [];
@@ -1022,18 +1044,34 @@ function pageRegister() {
       if (role === 'officer' && !val('r-offid')) errs.push({ id: 'r-offid', msg: 'Enter your officer ID.' });
       if (!showErrors(f, errs)) return;
       const name = val('r-name'), email = val('r-email');
-      if (role === 'community') { Object.assign(USERS.community, { name, email }); signIn('community'); return; }
-      if (role === 'business') {
-        Object.assign(USERS.businessPending, { name, email, premisesName: val('r-premises'), joined: DEMO_TODAY });
-        PENDING_ACCOUNTS.unshift({ id: 'pa' + Date.now(), name, email, role: 'business', premisesName: val('r-premises'), area: 'georgetown', submitted: DEMO_TODAY, status: 'pending' });
-        signIn('businessPending'); return;
-      }
       const offId = val('r-offid').toUpperCase();
-      PENDING_ACCOUNTS.unshift({ id: 'pa' + Date.now(), name, email, role: 'officer', officerId: offId, submitted: DEMO_TODAY, status: 'pending' });
-      $('#reg-area').innerHTML = `<div class="callout success" tabindex="-1" id="reg-done"><strong>Registration sent for approval.</strong>
-        <p style="margin:8px 0 0">Thank you, ${esc(name)}. An authority admin will check officer ID ${esc(offId)} against the staff list. We will email ${esc(email)} when your account is ready, usually within 2 working days.</p></div>
-        <a class="btn" href="#/">${icon('map')}Back to the live map</a>`;
-      $('#reg-done').focus();
+      try {
+        const data = await api('/api/auth/register', {
+          method: 'POST',
+          body: {
+            name,
+            email,
+            password: $('#r-pw').value,
+            role: ROLE_TO_API[role],
+            premises_name: role === 'business' ? val('r-premises') : null,
+            officer_id: role === 'officer' ? offId : null
+          }
+        });
+        if (role === 'community' || role === 'business') {
+          S.user = mapUser(data.user);
+          S.role = roleFromUser(data.user);
+          await Promise.all([loadAnnouncements(), loadNotifications()]);
+          toast(data.message || 'Account created.');
+          go(landingFor(S.role));
+          return;
+        }
+        $('#reg-area').innerHTML = `<div class="callout success" tabindex="-1" id="reg-done"><strong>Registration sent for approval.</strong>
+          <p style="margin:8px 0 0">Thank you, ${esc(name)}. An authority admin will check officer ID ${esc(offId)} against the staff list. We will email ${esc(email)} when your account is ready, usually within 2 working days.</p></div>
+          <a class="btn" href="#/">${icon('map')}Back to the live map</a>`;
+        $('#reg-done').focus();
+      } catch (err) {
+        showErrors(f, [{ id: 'r-email', msg: err.message }]);
+      }
     });
   }
   return { title: 'Register', html, after };
@@ -1046,15 +1084,40 @@ function pageForgot() {
       <div class="form-actions"><button class="btn" type="submit">${icon('mail')}Send reset link</button><a class="btn btn-secondary" href="#/login">Back to log in</a></div>
     </form></div>`);
   function after() {
-    $('#fg-form').addEventListener('submit', e => {
+    $('#fg-form').addEventListener('submit', async e => {
       e.preventDefault();
-      const email = val('fg-email');
+      const f = e.currentTarget, email = val('fg-email');
       const errs = !email ? [{ id: 'fg-email', msg: 'Enter your email address.' }] : !validEmail(email) ? [{ id: 'fg-email', msg: 'Enter an email address in the right format, like name@example.com.' }] : [];
-      if (!showErrors(e.currentTarget, errs)) return;
-      $('#fg-area').innerHTML = `<div class="callout success" tabindex="-1" id="fg-done"><strong>Check your email.</strong>
-        <p style="margin:8px 0 0">If an account exists for ${esc(email)}, we have sent a link to set a new password. The link works for 30 minutes. Check your junk folder if you cannot see it.</p></div>
-        <a class="btn" href="#/login">Back to log in</a>`;
-      $('#fg-done').focus();
+      if (!showErrors(f, errs)) return;
+      try {
+        const data = await api('/api/auth/forgot-password', { method: 'POST', body: { email } });
+        const devForm = data.dev_reset_token ? `<form class="form" id="rs-form" novalidate style="margin-top:20px">
+          <h2>Reset password (dev mode)</h2>
+          ${inputField({ id: 'fg-pw', label: 'New password', type: 'password', required: true, hint: 'At least 8 characters.', attrs: 'autocomplete="new-password"' })}
+          ${inputField({ id: 'fg-pw2', label: 'Confirm new password', type: 'password', required: true, attrs: 'autocomplete="new-password"' })}
+          <div class="form-actions"><button class="btn" type="submit">Reset password</button></div></form>` : '';
+        $('#fg-area').innerHTML = `<div class="callout success" tabindex="-1" id="fg-done"><strong>Check your email.</strong>
+          <p style="margin:8px 0 0">${esc(data.message)}</p></div>${devForm}
+          <p style="margin-top:16px"><a class="btn btn-secondary" href="#/login">Back to log in</a></p>`;
+        $('#fg-done').focus();
+        const rf = $('#rs-form');
+        if (rf) rf.addEventListener('submit', async ev => {
+          ev.preventDefault();
+          const p1 = $('#fg-pw').value, p2 = $('#fg-pw2').value, rErrs = [];
+          if (p1.length < 8) rErrs.push({ id: 'fg-pw', msg: 'Your password must be at least 8 characters.' });
+          if (p2 !== p1) rErrs.push({ id: 'fg-pw2', msg: 'The two passwords do not match.' });
+          if (!showErrors(rf, rErrs)) return;
+          try {
+            const res = await api('/api/auth/reset-password', { method: 'POST', body: { token: data.dev_reset_token, new_password: p1 } });
+            $('#fg-area').innerHTML = `<div class="callout success" tabindex="-1" id="fg-done"><strong>${esc(res.message)}</strong></div><a class="btn" href="#/login">Back to log in</a>`;
+            $('#fg-done').focus();
+          } catch (err) {
+            showErrors(rf, [{ id: 'fg-pw', msg: err.message }]);
+          }
+        });
+      } catch (err) {
+        showErrors(f, [{ id: 'fg-email', msg: err.message }]);
+      }
     });
   }
   return { title: 'Forgot password', html, after };

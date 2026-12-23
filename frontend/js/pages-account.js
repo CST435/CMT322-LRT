@@ -184,38 +184,67 @@ function pageProfile() {
     </form>
     <aside class="panel"><h2>Account details</h2><dl class="dl">
       <dt>Account type</dt><dd>${esc(ROLES[S.role])}</dd>
-      <dt>Member since</dt><dd>${esc(fmtDate(u.joined))}</dd>
+      ${u.joined ? `<dt>Member since</dt><dd>${esc(fmtDate(u.joined))}</dd>` : ''}
       ${u.officerId ? `<dt>Officer ID</dt><dd>${esc(u.officerId)}</dd>` : ''}
-      ${S.role === 'businessPending' ? `<dt>Premises</dt><dd>${esc(u.premisesName)}</dd>` : ''}
+      ${S.role === 'businessPending' && u.premisesName ? `<dt>Premises</dt><dd>${esc(u.premisesName)}</dd>` : ''}
     </dl></aside></div>`);
   function after() {
-    $('#pf-pw').addEventListener('click', () => toast(`We have emailed a link to ${u.email}.`));
-    $('#pf-form').addEventListener('submit', e => {
+    $('#pf-pw').addEventListener('click', async () => {
+      try {
+        const res = await api('/api/auth/forgot-password', { method: 'POST', body: { email: u.email } });
+        toast(res.message);
+      } catch (err) { toast(err.message); }
+    });
+    $('#pf-form').addEventListener('submit', async e => {
       e.preventDefault();
+      const form = e.currentTarget;
       const errs = [];
       if (!val('pf-name')) errs.push({ id: 'pf-name', msg: 'Enter your full name.' });
       if (!validEmail(val('pf-email'))) errs.push({ id: 'pf-email', msg: 'Enter an email address in the right format, like name@example.com.' });
-      if (!showErrors(e.currentTarget, errs)) return;
-      Object.assign(u, { name: val('pf-name'), email: val('pf-email'), phone: val('pf-phone') });
-      renderChrome();
-      toast('Your details have been saved.');
+      if (!showErrors(form, errs)) return;
+      try {
+        const data = await api('/api/users/me', {
+          method: 'PUT',
+          body: { name: val('pf-name'), email: val('pf-email'), phone_number: val('pf-phone') }
+        });
+        S.user = mapUser(data.user);
+        renderChrome();
+        toast('Your details have been saved.');
+      } catch (err) {
+        showErrors(form, [{ id: 'pf-email', msg: err.message }]);
+      }
     });
   }
   return { title: 'My Profile', html, after };
 }
 
 function pageNotifications() {
-  const list = NOTIFICATIONS[S.role] || [];
+  const list = S.notifications || [];
   const html = head({ crumbs: [['My account'], ['Notifications']], title: 'Notifications', desc: 'Alerts about your areas, reports and requests.',
-    action: list.some(n => !n.read) ? `<button type="button" class="btn btn-secondary" id="mark-all">${icon('tick')}Mark all as read</button>` : '' }) +
-  body(list.length ? `<ul class="notif-list">${list.map(n => `<li class="${n.read ? '' : 'unread'}"><a href="${n.href}" data-n="${n.id}">
-      <span class="${n.read ? 'dot-read' : 'dot-unread'}" aria-hidden="true"></span>
-      <span style="flex:1"><span class="sr-only">${n.read ? '' : 'Unread: '}</span><strong>${esc(n.text)}</strong><br><span class="small muted">${esc(fmtDate(n.date))}</span></span>${icon('arrow')}</a></li>`).join('')}</ul>`
+    action: list.some(n => !n.is_read) ? `<button type="button" class="btn btn-secondary" id="mark-all">${icon('tick')}Mark all as read</button>` : '' }) +
+  body(list.length ? `<ul class="notif-list">${list.map(n => `<li class="${n.is_read ? '' : 'unread'}"><a href="${esc(n.link || '#/')}" data-n="${esc(n.noti_id)}">
+      <span class="${n.is_read ? 'dot-read' : 'dot-unread'}" aria-hidden="true"></span>
+      <span style="flex:1"><span class="sr-only">${n.is_read ? '' : 'Unread: '}</span><strong>${esc(n.noti_description)}</strong><br><span class="small muted">${esc(fmtDate(n.created_at))}</span></span>${icon('arrow')}</a></li>`).join('')}</ul>`
     : '<p class="empty">You have no notifications.</p>');
   function after() {
-    $$('[data-n]').forEach(a => a.addEventListener('click', () => { const n = list.find(x => x.id === a.dataset.n); if (n) n.read = true; }));
+    $$('[data-n]').forEach(a => a.addEventListener('click', () => {
+      const id = a.dataset.n;
+      const n = list.find(x => x.noti_id === id);
+      if (n && !n.is_read) {
+        n.is_read = true;
+        renderChrome();
+        api(`/api/notifications/${encodeURIComponent(id)}/read`, { method: 'PATCH' }).catch(() => {});
+      }
+    }));
     const b = $('#mark-all');
-    if (b) b.addEventListener('click', () => { list.forEach(n => { n.read = true; }); toast('All notifications marked as read.'); render(); });
+    if (b) b.addEventListener('click', async () => {
+      try {
+        await api('/api/notifications/read-all', { method: 'POST' });
+        list.forEach(n => { n.is_read = true; });
+        toast('All notifications marked as read.');
+        render();
+      } catch (err) { toast(err.message); }
+    });
   }
   return { title: 'Notifications', html, after };
 }
@@ -531,13 +560,12 @@ function pageAccessNew() {
 }
 
 function pageAccountStatus() {
-  const u = USERS.businessPending;
-  const acc = PENDING_ACCOUNTS.find(a => a.email === u.email);
-  const st = acc ? acc.status : 'pending';
+  const u = user() || {};
+  const st = u.status === 'APPROVED' ? 'approved' : u.status === 'REJECTED' ? 'rejected' : 'pending';
   const steps = [
-    ['done', 'Registration received', `We received your registration on ${fmtDate(u.joined)}.`],
+    ['done', 'Registration received', 'We received your business owner registration.'],
     [st === 'pending' ? 'now' : 'done', 'Checking your business details', st === 'pending' ? 'An authority officer is checking that you own or run this premises. This usually takes 2 to 3 working days.' : 'Your details have been checked.'],
-    [st === 'approved' ? 'done' : st === 'rejected' ? 'now' : '', st === 'rejected' ? 'Account not approved' : 'Account approved', st === 'approved' ? 'Your account is ready. You can now update your premises.' : st === 'rejected' ? `Reason: ${acc.reason || 'Details could not be confirmed.'} Call ${HOTLINE} for help.` : 'You will get an email when your account is approved.']
+    [st === 'approved' ? 'done' : st === 'rejected' ? 'now' : '', st === 'rejected' ? 'Account not approved' : 'Account approved', st === 'approved' ? 'Your account is ready. You can now update your premises.' : st === 'rejected' ? `Details could not be confirmed. Call ${HOTLINE} for help.` : 'You will get a notification when your account is approved.']
   ];
   const html = head({ crumbs: [['Account Status']], title: 'Account Status', desc: 'Your business owner account is being checked.' }) +
   body(`<div class="two-col"><div>
@@ -545,9 +573,9 @@ function pageAccountStatus() {
         <h3>${esc(t)}</h3><p class="muted" style="margin:0">${c === 'done' ? '<span class="sr-only">Done. </span>' : c === 'now' ? '<span class="sr-only">In progress. </span>' : '<span class="sr-only">Not started. </span>'}${esc(d)}</p></li>`).join('')}</ol>
       ${st === 'approved' ? `<button type="button" class="btn btn-success" id="as-go">${icon('check')}Continue to my business account</button>` : ''}
     </div>
-    <aside class="panel"><h2>Your registration</h2><dl class="dl"><dt>Name</dt><dd>${esc(u.name)}</dd><dt>Email</dt><dd>${esc(u.email)}</dd><dt>Premises</dt><dd>${esc(u.premisesName)}</dd></dl>
+    <aside class="panel"><h2>Your registration</h2><dl class="dl"><dt>Name</dt><dd>${esc(u.name || '')}</dd><dt>Email</dt><dd>${esc(u.email || '')}</dd>${u.premisesName ? `<dt>Premises</dt><dd>${esc(u.premisesName)}</dd>` : ''}</dl>
       <hr class="divider"><h3>While you wait</h3><p>You can still use the live map, announcements and the business directory.</p><a class="btn btn-secondary btn-block" href="#/directory">${icon('store')}Business directory</a></aside></div>`);
-  function after() { const b = $('#as-go'); if (b) b.addEventListener('click', () => signIn('business')); }
+  function after() { const b = $('#as-go'); if (b) b.addEventListener('click', async () => { await loadSession(); go('#/premises'); }); }
   return { title: 'Account Status', html, after };
 }
 
@@ -555,7 +583,7 @@ function pageAccountStatus() {
 function noticeStatusBadge(n) {
   if (n.status === 'draft') return badge({ tone: 'grey', icon: 'edit', label: 'Draft' });
   if (n.status === 'removed') return badge({ tone: 'red', icon: 'stop', label: 'Removed' });
-  if (timing(n) === 'ended') return badge({ tone: 'grey', icon: 'clock', label: 'Outdated' });
+  if (n.status === 'outdated' || timing(n) === 'ended') return badge({ tone: 'grey', icon: 'clock', label: 'Outdated' });
   return badge({ tone: 'green', icon: 'check', label: 'Published' });
 }
 
@@ -565,9 +593,9 @@ function pageManage() {
     action: `<a class="btn" href="#/manage/new">${icon('plus')}New announcement</a>` }) +
   body(`<div class="table-wrap"><table class="table"><caption class="sr-only">All announcements</caption>
     <thead><tr><th>Notice no.</th><th>Title</th><th>Type</th><th>Area</th><th>Dates</th><th>Status</th><th>Actions</th></tr></thead>
-    <tbody>${list.map(n => `<tr class="${timing(n) === 'ended' || n.status === 'removed' ? 'is-outdated' : ''}"><td>${esc(n.no)}</td><td><a href="#/notice/${n.id}">${esc(n.title)}</a><br><span class="small muted">Updated ${esc(fmtDateTime(n.updated))}</span></td>
+    <tbody>${list.map(n => `<tr class="${n.status === 'outdated' || timing(n) === 'ended' || n.status === 'removed' ? 'is-outdated' : ''}"><td>${esc(n.no)}</td><td><a href="#/notice/${esc(n.id)}">${esc(n.title)}</a><br><span class="small muted">Updated ${esc(fmtDateTime(n.updated))}</span></td>
       <td>${typeBadge(n.type)}</td><td>${esc(areaName(n.area))}</td><td>${esc(fmtDate(n.start))}<br>to ${esc(fmtDate(n.end))}</td><td>${noticeStatusBadge(n)}</td>
-      <td>${n.status === 'removed' ? '<span class="small muted">Removed by admin</span>' : `<a class="btn btn-secondary btn-sm" href="#/manage/${n.id}">${icon('edit')}Edit</a>`}</td></tr>`).join('')}</tbody></table></div>`);
+      <td>${n.status === 'removed' ? '<span class="small muted">Removed by admin</span>' : `<a class="btn btn-secondary btn-sm" href="#/manage/${esc(n.id)}">${icon('edit')}Edit</a>`}</td></tr>`).join('')}</tbody></table></div>`);
   return { title: 'Manage Announcements', html };
 }
 
@@ -575,7 +603,8 @@ function pageManageEdit(id) {
   const isNew = !id;
   const n = isNew ? { title: '', type: '', area: '', station: '', location: '', start: '', end: '', hours: '', summary: '', details: '', altRoute: '', lat: null, lng: null, attachments: [], status: 'draft' } : noticeById(id);
   if (!n) return pageNotFound();
-  let files = n.attachments.slice();
+  let existingFiles = [];
+  let pendingFiles = [];
   const html = head({ crumbs: [['Manage Announcements', '#/manage'], [isNew ? 'New announcement' : 'Edit announcement']], title: isNew ? 'New announcement' : 'Edit announcement',
     desc: isNew ? 'Fill in every section. Save as draft if you are not ready to publish.' : `${n.no} - ${n.title}` }) +
   body(`<form class="form" id="me-form" novalidate style="max-width:820px">
@@ -595,7 +624,7 @@ function pageManageEdit(id) {
       <div class="field"><span class="label" id="me-pin-label">Map pin</span><span class="hint">Click the map where the works are.</span>
         <div class="map-box"><div id="me-map" class="map map-md" role="region" aria-labelledby="me-pin-label"></div></div>
         <input type="text" id="me-pin" readonly aria-label="Pin position" value="${n.lat ? `${n.lat.toFixed(5)}, ${n.lng.toFixed(5)}` : ''}" placeholder="No pin placed yet" style="margin-top:8px"></div>
-      <div class="field"><label for="me-files">Attachments</label>
+      <div class="field"><label for="me-files">Attachments</label><span class="hint">PDF or image files, up to 10 MB each.</span>
         <input type="file" id="me-files" multiple accept=".pdf,image/*"><ul class="file-list" id="me-filelist"></ul></div>
       <div class="form-actions"><button class="btn" type="submit" value="publish">${icon('megaphone')}Publish</button><button class="btn btn-secondary" type="submit" value="draft">Save as draft</button><a class="btn btn-secondary" href="#/manage">Cancel</a></div>
     </form>`);
@@ -612,38 +641,82 @@ function pageManageEdit(id) {
       if (!val('me-station')) $('#me-station').value = ns.id;
       if (!val('me-area')) $('#me-area').value = ns.area;
     });
+    const fmtSize = bytes => bytes > 1e6 ? (bytes / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(bytes / 1e3)) + ' KB';
     const drawFiles = () => {
-      $('#me-filelist').innerHTML = files.map((f, i) => `<li>${icon('clip')}<span style="flex:1">${esc(f.name)} <span class="small muted">(${esc(f.size)})</span></span><button type="button" class="btn btn-secondary btn-sm" data-rm="${i}">${icon('trash')}Remove</button></li>`).join('');
-      $$('[data-rm]').forEach(b => b.addEventListener('click', () => { files.splice(+b.dataset.rm, 1); drawFiles(); }));
+      const exHtml = existingFiles.map((f, i) => `<li>${icon('clip')}<span style="flex:1">${esc(f.name)} <span class="muted small">(${esc(f.size)})</span></span><button type="button" class="btn btn-secondary btn-sm" data-rm-ex="${i}">${icon('trash')}Remove</button></li>`).join('');
+      const newHtml = pendingFiles.map((f, i) => `<li>${icon('clip')}<span style="flex:1">${esc(f.name)} <span class="muted small">(${fmtSize(f.size)}, pending upload)</span></span><button type="button" class="btn btn-secondary btn-sm" data-rm-new="${i}">${icon('trash')}Remove</button></li>`).join('');
+      $('#me-filelist').innerHTML = exHtml + newHtml;
+      $$('[data-rm-ex]').forEach(b => b.addEventListener('click', async () => {
+        const idx = +b.dataset.rmEx, f = existingFiles[idx];
+        try {
+          await api(`/api/announcements/${encodeURIComponent(id)}/attachments/${encodeURIComponent(f.id)}`, { method: 'DELETE' });
+          existingFiles.splice(idx, 1);
+          drawFiles();
+          toast('Attachment deleted.');
+        } catch (err) { toast(err.message); }
+      }));
+      $$('[data-rm-new]').forEach(b => b.addEventListener('click', () => { pendingFiles.splice(+b.dataset.rmNew, 1); drawFiles(); }));
     };
     drawFiles();
+    if (!isNew) {
+      api(`/api/announcements/${encodeURIComponent(id)}`)
+        .then(data => {
+          existingFiles = (data.attachments || []).map(f => ({ id: f.file_id, name: f.file_name, size: f.file_size, url: f.file_url }));
+          drawFiles();
+        })
+        .catch(() => {});
+    }
     $('#me-files').addEventListener('change', e => {
-      [...e.target.files].forEach(f => files.push({ name: f.name, size: f.size > 1e6 ? (f.size / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1e3)) + ' KB' }));
+      [...e.target.files].forEach(f => pendingFiles.push(f));
       e.target.value = ''; drawFiles();
     });
-    $('#me-form').addEventListener('submit', e => {
+    $('#me-form').addEventListener('submit', async e => {
       e.preventDefault();
+      const form = e.currentTarget;
       const mode = e.submitter ? e.submitter.value : 'publish';
       const errs = [];
       if (!val('me-title')) errs.push({ id: 'me-title', msg: 'Enter a title.' });
       if (mode === 'publish') {
         [['me-type', 'Choose the type of notice.'], ['me-area', 'Choose the area.'], ['me-station', 'Choose the nearest station.'], ['me-loc', 'Enter the location.'],
          ['me-start', 'Enter the start date.'], ['me-end', 'Enter the end date.'], ['me-hours', 'Enter the working hours.'], ['me-summary', 'Enter a short summary.'],
-         ['me-details', 'Describe what is happening.'], ['me-alt', 'Enter the alternative route, or write "No change to traffic".']].forEach(([id, msg]) => { if (!val(id)) errs.push({ id, msg }); });
+         ['me-details', 'Describe what is happening.'], ['me-alt', 'Enter the alternative route, or write "No change to traffic".']].forEach(([fid, msg]) => { if (!val(fid)) errs.push({ id: fid, msg }); });
         if (val('me-start') && val('me-end') && val('me-end') < val('me-start')) errs.push({ id: 'me-end', msg: 'The end date must be on or after the start date.' });
         if (!lat) errs.push({ id: 'me-pin', msg: 'Click the map to place the pin.' });
       }
-      if (!showErrors(e.currentTarget, errs)) return;
+      if (!showErrors(form, errs)) return;
       const st = station(val('me-station') || 'komtar');
-      const data = { title: val('me-title'), type: val('me-type') || 'schedule', area: val('me-area') || st.area, station: st.id, location: val('me-loc'),
-        start: val('me-start') || DEMO_TODAY, end: val('me-end') || val('me-start') || DEMO_TODAY, hours: val('me-hours'), summary: val('me-summary'),
-        details: val('me-details'), altRoute: val('me-alt'), lat: lat || st.lat, lng: lng || st.lng, attachments: files, status: mode === 'publish' ? 'published' : 'draft', updated: nowStamp() };
-      if (isNew) {
-        const num = Math.max(...ANNOUNCEMENTS.map(a => +a.no.slice(-4))) + 1;
-        ANNOUNCEMENTS.push({ ...data, id: 'an-' + String(num).padStart(4, '0'), no: `FP/AN/2026/${String(num).padStart(4, '0')}` });
-      } else Object.assign(n, data);
-      toast(mode === 'publish' ? `Published. "${data.title}" is now on the live map.` : `Saved as draft. It is not shown to the public yet.`);
-      go('#/manage');
+      const payload = {
+        title: val('me-title'),
+        type: TYPE_TO_API[val('me-type') || 'schedule'],
+        area: val('me-area') || st.area,
+        nearest_station: st.id,
+        location: val('me-loc') || `${st.name} station`,
+        latitude: lat || st.lat,
+        longitude: lng || st.lng,
+        start_date: val('me-start') || isoToday(),
+        end_date: val('me-end') || val('me-start') || isoToday(),
+        working_hours: val('me-hours'),
+        summary: val('me-summary'),
+        description: val('me-details'),
+        alternative_route: val('me-alt'),
+        status: mode === 'publish' ? 'PUBLISHED' : 'DRAFT'
+      };
+      try {
+        const res = isNew
+          ? await api('/api/announcements', { method: 'POST', body: payload })
+          : await api(`/api/announcements/${encodeURIComponent(id)}`, { method: 'PUT', body: payload });
+        const savedId = res.announcement.announcement_id;
+        for (const f of pendingFiles) {
+          const fd = new FormData();
+          fd.append('file', f);
+          await api(`/api/announcements/${encodeURIComponent(savedId)}/attachments`, { method: 'POST', body: fd, isForm: true });
+        }
+        await loadAnnouncements();
+        toast(mode === 'publish' ? `Published. "${payload.title}" is now on the live map.` : 'Saved as draft. It is not shown to the public yet.');
+        go('#/manage');
+      } catch (err) {
+        showErrors(form, [{ id: 'me-title', msg: err.message }]);
+      }
     });
   }
   return { title: isNew ? 'New announcement' : 'Edit announcement', html, after };
@@ -774,24 +847,25 @@ function pageAccessReview(id) {
 
 /* ---------- Authority admin ---------- */
 function pageModerate() {
-  const list = ANNOUNCEMENTS.filter(n => n.status !== 'draft').sort((a, b) => (a.status === 'removed') - (b.status === 'removed') || (timing(b) === 'ended') - (timing(a) === 'ended') || b.updated.localeCompare(a.updated));
+  const list = ANNOUNCEMENTS.filter(n => n.status !== 'draft').sort((a, b) => (timing(b) === 'ended') - (timing(a) === 'ended') || b.updated.localeCompare(a.updated));
   const html = head({ crumbs: [['Announcements']], title: 'Announcements', desc: 'Check published notices. Notices that have ended are marked Outdated and can be removed.' }) +
   body(`<div class="table-wrap"><table class="table"><caption class="sr-only">Published announcements</caption>
     <thead><tr><th>Notice no.</th><th>Title</th><th>Area</th><th>Dates</th><th>Status</th><th>Actions</th></tr></thead>
-    <tbody>${list.map(n => `<tr class="${n.status === 'removed' ? 'is-outdated' : ''}"><td>${esc(n.no)}</td><td><a href="#/notice/${n.id}">${esc(n.title)}</a>${n.removedReason ? `<br><span class="small muted">Removed: ${esc(n.removedReason)}</span>` : ''}</td>
+    <tbody>${list.map(n => `<tr><td>${esc(n.no)}</td><td><a href="#/notice/${esc(n.id)}">${esc(n.title)}</a></td>
       <td>${esc(areaName(n.area))}</td><td>${esc(fmtDate(n.start))}<br>to ${esc(fmtDate(n.end))}</td><td>${noticeStatusBadge(n)}</td>
-      <td><div class="btn-row" style="gap:8px"><a class="btn btn-secondary btn-sm" href="#/notice/${n.id}">View</a>${n.status === 'removed' ? '' : `<button type="button" class="btn btn-danger btn-sm" data-remove="${n.id}">${icon('trash')}Remove</button>`}</div></td></tr>`).join('')}</tbody></table></div>`);
+      <td><div class="btn-row" style="gap:8px"><a class="btn btn-secondary btn-sm" href="#/notice/${esc(n.id)}">View</a><button type="button" class="btn btn-danger btn-sm" data-remove="${esc(n.id)}">${icon('trash')}Delete</button></div></td></tr>`).join('')}</tbody></table></div>`);
   function after() {
     $$('[data-remove]').forEach(b => b.addEventListener('click', async () => {
       const n = noticeById(b.dataset.remove);
-      const why = await askDialog({ title: 'Remove this announcement?', text: `<strong>${esc(n.no)}: ${esc(n.title)}</strong><br>It will be taken off the live map and the public list. The project officer will be told.`,
-        confirmLabel: 'Remove announcement', danger: true, reasonRequired: true, reasonLabel: 'More details (optional)',
-        options: ['Notice has ended (outdated)', 'Wrong or misleading information', 'Duplicate notice', 'Other'] });
-      if (why === null) { b.focus(); return; }
-      n.status = 'removed'; n.removedReason = why;
-      notify('officer', `Announcement ${n.no} was removed by an authority admin. Reason: ${why}`, '#/manage');
-      toast(`${n.no} has been removed.`);
-      render();
+      const ok = await askDialog({ title: 'Delete this announcement?', text: `<strong>${esc(n.no)}: ${esc(n.title)}</strong><br>It will be permanently removed from the live map and list. The project officer will be notified.`,
+        confirmLabel: 'Delete announcement', danger: true });
+      if (ok === null) { b.focus(); return; }
+      try {
+        await api(`/api/announcements/${encodeURIComponent(n.id)}`, { method: 'DELETE' });
+        await loadAnnouncements();
+        toast(`${n.no} has been deleted.`);
+        render();
+      } catch (err) { toast(err.message); }
     }));
   }
   return { title: 'Announcements', html, after };
@@ -863,36 +937,50 @@ function pageBusinessSummary() {
 }
 
 function pageApprovals() {
-  const card = a => {
-    const found = a.role === 'officer' && STAFF_IDS.includes(a.officerId);
-    return `<article class="card"><div class="section-head" style="margin-bottom:6px"><h3 style="margin:0">${esc(a.name)}</h3>
-        ${a.status === 'pending' ? badge({ tone: 'amber', icon: 'clock', label: 'Waiting' }) : badge(REQ_STATUS[a.status])}</div>
-      <dl class="dl small" style="margin-bottom:14px"><dt>Email</dt><dd>${esc(a.email)}</dd><dt>Sent</dt><dd>${esc(fmtDate(a.submitted))}</dd>
-        ${a.role === 'business' ? `<dt>Premises</dt><dd>${esc(a.premisesName)}${a.area ? `, ${esc(areaName(a.area))}` : ''}</dd>`
-          : `<dt>Officer ID</dt><dd>${esc(a.officerId)} ${found ? badge({ tone: 'green', icon: 'check', label: 'ID found in staff list' }) : badge({ tone: 'red', icon: 'stop', label: 'ID not found in staff list' })}</dd>`}
-        ${a.reason ? `<dt>Reason</dt><dd>${esc(a.reason)}</dd>` : ''}</dl>
-      ${a.status === 'pending' ? `<div class="btn-row"><button type="button" class="btn btn-success" data-approve="${a.id}">${icon('check')}Approve</button><button type="button" class="btn btn-danger" data-reject="${a.id}">${icon('stop')}Reject</button></div>` : ''}</article>`;
-  };
-  const sect = (role, title) => { const l = PENDING_ACCOUNTS.filter(a => a.role === role); return `<section class="section"><h2>${title} <span class="muted" style="font-weight:400">(${l.filter(a => a.status === 'pending').length} waiting)</span></h2>${l.length ? `<div class="grid g2">${l.map(card).join('')}</div>` : '<p class="empty">None.</p>'}</section>`; };
   const html = head({ crumbs: [['Account Approvals']], title: 'Account Approvals', desc: 'Business owners and project officers waiting for their accounts to be approved.' }) +
-    body(`${sect('business', 'Business owners')}${sect('officer', 'Project officers')}`);
+    body('<div id="ap-list"><p class="muted">Loading pending accounts...</p></div>');
   function after() {
-    $$('[data-approve]').forEach(b => b.addEventListener('click', () => {
-      const a = PENDING_ACCOUNTS.find(x => x.id === b.dataset.approve);
-      a.status = 'approved';
-      REGISTERED_USERS.push({ id: 'u-' + a.id, name: a.name, email: a.email, role: a.role, joined: DEMO_TODAY, status: 'active' });
-      if (a.email === USERS.businessPending.email) notify('businessPending', 'Your business owner account has been approved.', '#/account-status');
-      toast(`${a.name} has been approved and will get an email.`);
-      render();
-    }));
-    $$('[data-reject]').forEach(b => b.addEventListener('click', async () => {
-      const a = PENDING_ACCOUNTS.find(x => x.id === b.dataset.reject);
-      const why = await askDialog({ title: `Reject ${a.name}?`, text: 'The person will get an email with your reason.', confirmLabel: 'Reject account', danger: true, reasonLabel: 'Reason', reasonRequired: true });
-      if (why === null) { b.focus(); return; }
-      a.status = 'rejected'; a.reason = why;
-      toast(`${a.name} has been rejected.`);
-      render();
-    }));
+    const card = a => {
+      const isBiz = a.role === 'BUSINESS_OWNER';
+      return `<article class="card"><div class="section-head" style="margin-bottom:6px"><h3 style="margin:0">${esc(a.name)}</h3>
+          ${badge({ tone: 'amber', icon: 'clock', label: 'Waiting' })}</div>
+        <dl class="dl small" style="margin-bottom:14px"><dt>Email</dt><dd>${esc(a.email)}</dd>
+          ${isBiz ? `<dt>Premises</dt><dd>${esc(a.premises_name || '-')}</dd>`
+            : `<dt>Officer ID</dt><dd>${esc(a.officer_id || '-')} ${a.officer_id_verified ? badge({ tone: 'green', icon: 'check', label: 'ID found in staff list' }) : badge({ tone: 'red', icon: 'stop', label: 'ID not found in staff list' })}</dd>`}</dl>
+        <div class="btn-row"><button type="button" class="btn btn-success" data-approve="${esc(a.user_id)}" data-name="${esc(a.name)}">${icon('check')}Approve</button><button type="button" class="btn btn-danger" data-reject="${esc(a.user_id)}" data-name="${esc(a.name)}">${icon('stop')}Reject</button></div></article>`;
+    };
+    async function load() {
+      const box = $('#ap-list');
+      if (!box) return;
+      try {
+        const data = await api('/api/admin/pending-accounts');
+        const list = data.accounts || [];
+        const sect = (role, title) => {
+          const l = list.filter(a => a.role === role);
+          return `<section class="section"><h2>${title} <span class="muted" style="font-weight:400">(${l.length} waiting)</span></h2>${l.length ? `<div class="grid g2">${l.map(card).join('')}</div>` : '<p class="empty">None.</p>'}</section>`;
+        };
+        box.innerHTML = sect('BUSINESS_OWNER', 'Business owners') + sect('PROJECT_OFFICER', 'Project officers');
+        $$('[data-approve]', box).forEach(b => b.addEventListener('click', async () => {
+          try {
+            await api(`/api/admin/pending-accounts/${encodeURIComponent(b.dataset.approve)}/approve`, { method: 'POST' });
+            toast(`${b.dataset.name} has been approved.`);
+            load();
+          } catch (err) { toast(err.message); }
+        }));
+        $$('[data-reject]', box).forEach(b => b.addEventListener('click', async () => {
+          const why = await askDialog({ title: `Reject ${b.dataset.name}?`, text: 'The person will be notified with your reason.', confirmLabel: 'Reject account', danger: true, reasonLabel: 'Reason', reasonRequired: true });
+          if (why === null) { b.focus(); return; }
+          try {
+            await api(`/api/admin/pending-accounts/${encodeURIComponent(b.dataset.reject)}/reject`, { method: 'POST', body: { reason: why } });
+            toast(`${b.dataset.name} has been rejected.`);
+            load();
+          } catch (err) { toast(err.message); }
+        }));
+      } catch (err) {
+        box.innerHTML = `<p class="empty">${esc(err.message)}</p>`;
+      }
+    }
+    load();
   }
   return { title: 'Account Approvals', html, after };
 }
@@ -907,39 +995,53 @@ function pageUsers() {
     </div>
     <p class="result-count" id="u-count" aria-live="polite"></p>
     <div class="table-wrap"><table class="table"><caption class="sr-only">Registered users</caption>
-      <thead><tr><th>Name</th><th>Email</th><th>Account type</th><th>Joined</th><th>Status</th><th>Action</th></tr></thead>
-      <tbody id="u-body"></tbody></table></div>`);
+      <thead><tr><th>Name</th><th>Email</th><th>Account type</th><th>Phone</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody id="u-body"><tr><td colspan="6" class="muted">Loading users...</td></tr></tbody></table></div>`);
   function after() {
+    let users = [];
     function draw() {
       const q = val('u-q').toLowerCase(), role = val('u-role'), status = val('u-status');
-      const list = REGISTERED_USERS.filter(u => (!q || (u.name + ' ' + u.email).toLowerCase().includes(q)) && (!role || u.role === role) && (!status || u.status === status));
+      const list = users.filter(u => {
+        const rKey = ROLE_FROM_API[u.role] || '';
+        const sKey = u.account_status === 'APPROVED' ? 'active' : 'deactivated';
+        return (!q || (u.name + ' ' + u.email).toLowerCase().includes(q)) && (!role || rKey === role) && (!status || sKey === status);
+      });
       $('#u-count').textContent = `${list.length} ${list.length === 1 ? 'account' : 'accounts'} found`;
       $('#u-body').innerHTML = list.map(u => {
-        const st = u.status === 'active' ? badge({ tone: 'green', icon: 'check', label: 'Active' }) : badge({ tone: 'red', icon: 'stop', label: 'Deactivated' });
-        const self = u.email === USERS.admin.email;
+        const active = u.account_status === 'APPROVED';
+        const st = active ? badge({ tone: 'green', icon: 'check', label: 'Active' }) : badge({ tone: 'red', icon: 'stop', label: 'Deactivated' });
+        const self = user() && u.user_id === user().id;
         const action = self ? '<span class="small muted">Your account</span>'
-          : u.status === 'active' ? `<button type="button" class="btn btn-danger btn-sm" data-deact="${u.id}">Deactivate</button>`
-          : `<button type="button" class="btn btn-secondary btn-sm" data-react="${u.id}">Reactivate</button>`;
-        return `<tr><td>${esc(u.name)}${u.reason ? `<br><span class="small muted">Reason: ${esc(u.reason)}</span>` : ''}</td><td>${esc(u.email)}</td><td>${esc(ROLES[u.role])}</td><td>${esc(fmtDate(u.joined))}</td><td>${st}</td><td>${action}</td></tr>`;
+          : active ? `<button type="button" class="btn btn-danger btn-sm" data-deact="${esc(u.user_id)}">Deactivate</button>`
+          : `<button type="button" class="btn btn-secondary btn-sm" data-react="${esc(u.user_id)}">Reactivate</button>`;
+        return `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td>${esc(ROLES[ROLE_FROM_API[u.role]] || u.role)}</td><td>${esc(u.phone_number || '-')}</td><td>${st}</td><td>${action}</td></tr>`;
       }).join('') || '<tr><td colspan="6" class="muted">No accounts match these filters.</td></tr>';
       $$('[data-deact]').forEach(b => b.addEventListener('click', async () => {
-        const u = REGISTERED_USERS.find(x => x.id === b.dataset.deact);
+        const u = users.find(x => x.user_id === b.dataset.deact);
         const why = await askDialog({ title: `Deactivate ${u.name}?`, text: 'They will not be able to log in. You can reactivate the account later.', confirmLabel: 'Deactivate account', danger: true, reasonLabel: 'Reason', reasonRequired: true });
         if (why === null) { b.focus(); return; }
-        u.status = 'deactivated'; u.reason = why;
-        toast(`${u.name} has been deactivated.`);
-        draw();
+        try {
+          await api(`/api/admin/users/${encodeURIComponent(u.user_id)}/deactivate`, { method: 'PATCH', body: { reason: why } });
+          u.account_status = 'DEACTIVATED';
+          toast(`${u.name} has been deactivated.`);
+          draw();
+        } catch (err) { toast(err.message); }
       }));
-      $$('[data-react]').forEach(b => b.addEventListener('click', () => {
-        const u = REGISTERED_USERS.find(x => x.id === b.dataset.react);
-        u.status = 'active'; delete u.reason;
-        toast(`${u.name} has been reactivated.`);
-        draw();
+      $$('[data-react]').forEach(b => b.addEventListener('click', async () => {
+        const u = users.find(x => x.user_id === b.dataset.react);
+        try {
+          await api(`/api/admin/users/${encodeURIComponent(u.user_id)}/reactivate`, { method: 'PATCH' });
+          u.account_status = 'APPROVED';
+          toast(`${u.name} has been reactivated.`);
+          draw();
+        } catch (err) { toast(err.message); }
       }));
     }
     $('#u-q').addEventListener('input', draw);
     ['u-role', 'u-status'].forEach(id => $('#' + id).addEventListener('change', draw));
-    draw();
+    api('/api/admin/users')
+      .then(data => { users = data.users || []; draw(); })
+      .catch(err => { $('#u-body').innerHTML = `<tr><td colspan="6" class="muted">${esc(err.message)}</td></tr>`; });
   }
   return { title: 'Registered Users', html, after };
 }
