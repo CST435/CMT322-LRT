@@ -1,6 +1,6 @@
 """FuturePenang FastAPI entry point."""
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
@@ -9,11 +9,13 @@ from app.routers import auth as auth_router
 from app.routers import announcements as announcements_router
 from app.routers import feedback as feedback_router
 from app.routers import business as business_router
+from app.security import check_csrf
 
 app = FastAPI(
     title="FuturePenang API",
     description="Backend REST API for FuturePenang (Penang LRT Mutiara Line Community Portal).",
     version="0.1.0",
+    dependencies=[Depends(check_csrf)],  # CSRF check on every route
 )
 
 # 1. CORS: allow only our known frontend origins so HttpOnly cookies work safely
@@ -22,7 +24,7 @@ app.add_middleware(
     allow_origins=settings.FRONTEND_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Content-Type", "X-CSRF-Token"],
 )
 
 
