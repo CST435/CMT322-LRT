@@ -340,7 +340,7 @@ async function loginWithApi(email, password) {
   const data = await api('/api/auth/login', { method: 'POST', body: { email, password } });
   S.user = mapUser(data.user);
   S.role = roleFromUser(data.user);
-  await Promise.all([loadAnnouncements(), loadNotifications(), loadConcerns()]);
+  await loadAllData();
   const next = S.loginNext; S.loginNext = null;
   toast(`Logged in as ${S.user.name} (${ROLES[S.role]})`);
   go(next && !/login|register/.test(next) ? next : landingFor(S.role));
@@ -349,10 +349,9 @@ async function logout() {
   try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* already logged out */ }
   S.user = null;
   S.role = 'guest';
-  S.notifications = [];
-  CONCERNS.length = 0;
+  clearUserData();
   closeMenu(false);
-  try { await loadAnnouncements(); } catch (e) { /* ignore offline */ }
+  try { await loadAllData(); } catch (e) { /* ignore offline */ }
   toast('You have logged out.');
   go('#/');
 }
@@ -542,12 +541,23 @@ function resolve(parts) {
 }
 function allowed(r) { return !r.roles || r.roles.includes(S.role); }
 
-/* Pages that show concern reports: check for new reports and replies each time one is opened. */
-const CONCERN_PAGES = ['dashboard', 'my-reports', 'concerns', 'concern-summary'];
-async function refreshConcerns() {
+/* What to check for new data each time a page is opened. */
+const PAGE_DATA = {
+  'dashboard': [loadConcerns, loadBusinesses, loadAccessRequests, loadPendingAccounts],
+  'my-reports': [loadConcerns],
+  'concerns': [loadConcerns],
+  'concern-summary': [loadConcerns],
+  'directory': [loadBusinesses],
+  'premises': [loadBusinesses],
+  'access': [loadAccessRequests],
+  'business-summary': [loadBusinesses, loadAccessRequests]
+};
+async function refreshData(key) {
   const hash = location.hash;
   try {
-    if (await loadConcerns() && location.hash === hash) render();
+    const changed = await Promise.all(PAGE_DATA[key].map(load => load()));
+    // Do not redraw a page with a form: the user may already be typing in it
+    if (changed.includes(true) && location.hash === hash && !$('#main form')) render();
   } catch (err) { toast(err.message); }
 }
 
@@ -569,7 +579,7 @@ function render() {
   const h1 = $('#main h1');
   if (h1 && S.rendered) h1.focus({ preventScroll: true });
   S.rendered = true;
-  if (CONCERN_PAGES.includes(r.key) && allowed(r)) refreshConcerns();
+  if (PAGE_DATA[r.key] && allowed(r)) refreshData(r.key);
 }
 
 async function start() {
@@ -595,7 +605,7 @@ async function start() {
   window.addEventListener('resize', () => { if (S.menuOpen) document.documentElement.style.setProperty('--menu-top', Math.max(0, $('#topbar').getBoundingClientRect().bottom) + 'px'); });
   try {
     await loadSession();
-    await loadAnnouncements();
+    await loadAllData();
   } catch (e) {
     toast('Could not reach the backend API. Make sure FastAPI is running on port 8000.');
   }
@@ -622,8 +632,8 @@ function noticeResult(n, num) {
 function bizPhoto(b, cls = '') { return b.photo ? `<img class="biz-photo ${cls}" src="${esc(b.photo)}" alt="Shopfront of ${esc(b.name)}" loading="lazy">` : ''; }
 function bizNote(b) { return (b.note || '').replace(/^\s*Open as usual\.?\s*/i, ''); }
 function photoCredit(b) {
-  const c = typeof PHOTO_CREDITS !== 'undefined' && PHOTO_CREDITS[b.id];
-  if (!c || b.photo !== `images/premises/${b.id}.jpg`) return '';
+  const c = PHOTO_CREDITS[(b.photo.match(/^images\/premises\/(\w+)\.jpg$/) || [])[1]];
+  if (!c) return '';
   return `<figcaption class="photo-credit">Photo: ${esc(c.author)}, <a href="${esc(c.source)}" target="_blank" rel="noopener">${esc(c.license)}, via Wikimedia Commons</a>. Representative photo of this type of shop.</figcaption>`;
 }
 function bizRow(b) {
@@ -765,11 +775,11 @@ function homeTickets() {
 
 /* Business owners: their access requests, shown on the home page under the map. */
 function homeAccess() {
-  const list = ACCESS_REQUESTS.filter(r => r.owner === USERS.business.id).sort((a, b) => b.submitted.localeCompare(a.submitted));
+  const list = ACCESS_REQUESTS;
   const pending = list.filter(r => r.status === 'pending').length;
   const rows = list.slice(0, 3).map(r => `<li>
-      <span class="grow"><a href="#/access"><strong>${esc(r.type)} for ${esc(bizById(r.biz).name)}</strong></a><br>
-      <span class="small muted">${esc(r.id)} &middot; for ${esc(fmtDate(r.date))}</span></span>
+      <span class="grow"><a href="#/access"><strong>${esc(r.type)} for ${esc(r.bizName)}</strong></a><br>
+      <span class="small muted">${esc(r.ref)} &middot; for ${esc(fmtDate(r.date))}</span></span>
       ${badge(REQ_STATUS[r.status])}</li>`).join('');
   return `<section class="section home-tickets" aria-labelledby="ar-title">
     <div class="section-head"><h2 id="ar-title">Your access requests</h2>
@@ -843,7 +853,6 @@ function pageNews(q) {
 function pageNotice(id) {
   const n = noticeById(id);
   if (!n || n.status === 'draft' && S.role !== 'officer') return pageNotFound();
-  const near = BUSINESSES.filter(b => b.area === n.area);
   const removed = n.status === 'removed';
   const html = head({ crumbs: [['Road Closures & News', '#/news'], [n.title]], title: n.title, desc: n.summary, keep: true }) +
   body(`${removed ? '<div class="callout danger"><strong>This announcement has been removed.</strong> It is shown here for the record only.</div>' : ''}
@@ -907,7 +916,7 @@ function pageDirectory(q) {
     let m, layer;
     function items() {
       const t = val('f-q').toLowerCase(), area = val('f-area'), st = val('f-station'), status = val('f-status');
-      return BUSINESSES.filter(b => (!t || (b.name + ' ' + b.category).toLowerCase().includes(t)) && (!area || b.area === area) && (!st || b.station === st) && (!status || b.status === status));
+      return BUSINESSES.filter(b => b.listed && (!t || (b.name + ' ' + b.category).toLowerCase().includes(t)) && (!area || b.area === area) && (!st || b.station === st) && (!status || b.status === status));
     }
     function update() {
       const list = items();
@@ -945,18 +954,18 @@ function pageBusiness(id) {
   const near = activeNotices().filter(n => n.area === b.area);
   const st = BIZ_STATUS[b.status];
   const html = head({ crumbs: [['Business Directory', '#/directory'], [b.name]], title: b.name, desc: `${b.category} in ${areaName(b.area)}.`, keep: true,
-    action: S.role === 'business' && b.owner === USERS.business.id ? `<a class="btn" href="#/premises/${b.id}">${icon('edit')}Update this premises</a>` : '' }) +
+    action: b.mine ? `<a class="btn" href="#/premises/${b.id}">${icon('edit')}Update this premises</a>` : '' }) +
   body(`<div class="two-col"><div>
       ${b.photo ? `<figure class="biz-figure">${bizPhoto(b, 'biz-photo-lg')}${photoCredit(b)}</figure>` : ''}
       <div class="callout ${b.status === 'open' ? 'success' : b.status === 'limited' ? 'warn' : 'danger'}">
         <div${bizNote(b) ? ' style="margin-bottom:6px"' : ''}>${badge(st)}</div>${esc(bizNote(b))}</div>
       <dl class="dl" style="margin-bottom:28px">
-        <dt>Address</dt><dd>${esc(b.address)}</dd>
-        <dt>Opening hours</dt><dd>${esc(b.hours)}</dd>
-        <dt>Phone</dt><dd><a href="tel:${b.phone.replace(/\D/g, '')}">${esc(b.phone)}</a></dd>
+        <dt>Address</dt><dd>${esc(b.address || '-')}</dd>
+        <dt>Opening hours</dt><dd>${esc(b.hours || '-')}</dd>
+        <dt>Phone</dt><dd>${b.phone ? `<a href="tel:${b.phone.replace(/\D/g, '')}">${esc(b.phone)}</a>` : '-'}</dd>
       </dl>
-      <h2>${icon('route')} How to get there</h2><p>${esc(b.howToGet)}</p>
-      <h2>${icon('parking')} Parking</h2><p>${esc(b.parking)}</p>
+      <h2>${icon('route')} How to get there</h2><p>${esc(b.howToGet || '-')}</p>
+      <h2>${icon('parking')} Parking</h2><p>${esc(b.parking || '-')}</p>
     </div>
     <aside><div class="map-box"><div id="bz-map" class="map map-sm" role="region" aria-label="Map of the business location"></div>${mapKey({ notices: false, biz: false })}</div>
       <p style="margin-top:16px"><a class="btn btn-secondary btn-block" href="https://www.openstreetmap.org/?mlat=${b.lat}&mlon=${b.lng}#map=18/${b.lat}/${b.lng}" target="_blank" rel="noopener">${icon('map')}Open in OpenStreetMap</a></p>
@@ -1071,7 +1080,7 @@ function pageRegister() {
         if (role === 'community' || role === 'business') {
           S.user = mapUser(data.user);
           S.role = roleFromUser(data.user);
-          await Promise.all([loadAnnouncements(), loadNotifications(), loadConcerns()]);
+          await loadAllData();
           toast(data.message || 'Account created.');
           go(landingFor(S.role));
           return;
