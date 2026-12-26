@@ -52,9 +52,13 @@ const ACCESS_TYPE_FROM_API = {
 };
 const ACCESS_TYPE_TO_API = Object.fromEntries(Object.entries(ACCESS_TYPE_FROM_API).map(([k, v]) => [v, k]));
 
-// Fetch wrapper that handles JSON encoding/decoding, session cookies, and error handling.
+// Secret from the backend, kept only in memory. It proves that a request came from this page (CSRF protection).
+let csrfToken = '';
+
+// Fetch wrapper that handles JSON encoding/decoding, session cookies, the CSRF token, and error handling.
 async function api(path, { method = 'GET', body = null, isForm = false } = {}) {
   const opts = { method, credentials: 'include', headers: {} };
+  if (method !== 'GET' && csrfToken) opts.headers['X-CSRF-Token'] = csrfToken;
   if (body !== null) {
     if (isForm) {
       opts.body = body;
@@ -83,6 +87,7 @@ async function api(path, { method = 'GET', body = null, isForm = false } = {}) {
     }
     throw new Error(msg);
   }
+  if (data.csrf_token) csrfToken = data.csrf_token; // sent by login, register and /auth/me
   return data;
 }
 
