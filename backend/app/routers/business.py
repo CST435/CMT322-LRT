@@ -11,7 +11,7 @@ from app.database import get_supabase
 from app.routers.announcements import _storage_path_from_url
 from app.routers.auth import notify_officers, send_notification
 from app.schemas.business import AccessRequestIn, BusinessIn, ReviewIn
-from app.security import clean_text, get_optional_user, require_role, required_text
+from app.security import get_optional_user, require_role
 
 router = APIRouter(prefix="/api", tags=["Module 4: Businesses & Access Requests"])
 
@@ -42,24 +42,6 @@ def _public_business(row: dict, user: dict | None) -> dict:
     item = {k: v for k, v in row.items() if k not in ("owner_id", "users")}
     item["is_mine"] = bool(user and row["owner_id"] == user["user_id"])
     return item
-
-
-def _clean_business(data: BusinessIn) -> dict:
-    return {
-        "name": required_text(data.name, 2, "Enter the business name."),
-        "category": required_text(data.category, 2, "Enter the type of business."),
-        "address": required_text(data.address, 5, "Enter the full address."),
-        "area": clean_text(data.area).lower(),
-        "nearest_station": clean_text(data.nearest_station).lower(),
-        "latitude": data.latitude,
-        "longitude": data.longitude,
-        "operating_status": data.operating_status,
-        "status_message": required_text(data.status_message, 1, "Enter a short message for customers."),
-        "access_route_info": clean_text(data.access_route_info),
-        "parking_info": clean_text(data.parking_info),
-        "contact_number": clean_text(data.contact_number),
-        "opening_hours": clean_text(data.opening_hours),
-    }
 
 
 def _format_time(t: time) -> str:
@@ -108,7 +90,7 @@ def list_businesses(
 @router.post("/businesses", status_code=201)
 def create_business(data: BusinessIn, owner: dict = Depends(require_role("BUSINESS_OWNER"))):
     """Add another premises for the logged-in business owner."""
-    row_data = _clean_business(data) | {"owner_id": owner["user_id"]}
+    row_data = data.model_dump() | {"owner_id": owner["user_id"]}
     row = get_supabase().table("businesses").insert(row_data).execute().data[0]
     return {"message": f"{row['name']} added.", "business": _public_business(row, owner)}
 
@@ -120,7 +102,7 @@ def update_business(
     owner: dict = Depends(require_role("BUSINESS_OWNER")),
 ):
     """Update the owner's own premises: details, status, access route and parking."""
-    updates = _clean_business(data) | {"updated_at": datetime.now(timezone.utc).isoformat()}
+    updates = data.model_dump() | {"updated_at": datetime.now(timezone.utc).isoformat()}
     sb = get_supabase()
     _get_own_business(sb, business_id, owner)
     row = sb.table("businesses").update(updates).eq("business_id", str(business_id)).execute().data[0]
@@ -195,14 +177,13 @@ def create_access_request(
         raise HTTPException(400, "The date must be today or later.")
     if data.end_time <= data.start_time:
         raise HTTPException(400, "The end time must be after the start time.")
-    description = required_text(data.description, 1, "Tell us the details of your request.")
 
     sb = get_supabase()
     business = _get_own_business(sb, data.business_id, owner)
     row = sb.table("access_requests").insert({
         "business_id": business["business_id"],
         "request_type": data.request_type,
-        "description": description,
+        "description": data.description,
         "preferred_date": data.preferred_date.isoformat(),
         "preferred_time_slot": f"{_format_time(data.start_time)} to {_format_time(data.end_time)}",
         "reference_no": _new_reference_no(sb),
@@ -221,7 +202,7 @@ def review_access_request(
     officer: dict = Depends(require_role("PROJECT_OFFICER")),
 ):
     """Approve or reject a pending request and tell the business owner."""
-    remarks = clean_text(data.officer_remarks)
+    remarks = data.officer_remarks
     if data.status == "REJECTED" and not remarks:
         raise HTTPException(400, "Enter remarks to reject. The business owner needs to know why.")
 
