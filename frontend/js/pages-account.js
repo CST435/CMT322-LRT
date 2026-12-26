@@ -706,7 +706,7 @@ function pageManageEdit(id) {
         <div class="map-box"><div id="me-map" class="map map-md" role="region" aria-labelledby="me-pin-label"></div></div>
         <input type="text" id="me-pin" readonly aria-label="Pin position" value="${n.lat ? `${n.lat.toFixed(5)}, ${n.lng.toFixed(5)}` : ''}" placeholder="No pin placed yet" style="margin-top:8px"></div>
       <div class="field"><label for="me-files">Attachments</label><span class="hint">PDF or image files, up to 10 MB each.</span>
-        <input type="file" id="me-files" multiple accept=".pdf,image/*"><ul class="file-list" id="me-filelist"></ul></div>
+        <input type="file" id="me-files" multiple accept=".pdf,${PHOTO_TYPES.join(',')}"><ul class="file-list" id="me-filelist"></ul></div>
       <div class="form-actions"><button class="btn" type="submit" value="publish">${icon('megaphone')}Publish</button><button class="btn btn-secondary" type="submit" value="draft">Save as draft</button><a class="btn btn-secondary" href="#/manage">Cancel</a></div>
     </form>`);
   function after() {
@@ -822,15 +822,15 @@ function pageConcerns() {
           <p class="cr-status"><strong>Current status:</strong> ${badge(REPORT_STATUS[c.status])}</p>
           <details class="cr-details"><summary>Reply to the reporter (${c.replies.length} so far)</summary>
             ${msgList(c.replies, 'from')}
-            <div class="field" style="margin:12px 0 8px"><label for="rep-${c.ref}" class="sr-only">Reply</label><textarea id="rep-${c.ref}" rows="3" placeholder="Write a reply to the reporter"></textarea></div>
-            <button type="button" class="btn btn-sm" data-reply="${c.ref}">Send reply</button></details>
+            <div class="field" style="margin:12px 0 8px"><label for="rep-${esc(c.ref)}" class="sr-only">Reply</label><textarea id="rep-${esc(c.ref)}" rows="3" placeholder="Write a reply to the reporter"></textarea></div>
+            <button type="button" class="btn btn-sm" data-reply="${esc(c.ref)}">Send reply</button></details>
           <details class="cr-details"><summary>Internal remarks, staff only (${c.internal.length})</summary>
             ${msgList(c.internal, 'by')}
-            <div class="field" style="margin:12px 0 8px"><label for="int-${c.ref}" class="sr-only">Internal remark</label><textarea id="int-${c.ref}" rows="2" placeholder="Visible to staff only"></textarea></div>
-            <button type="button" class="btn btn-secondary btn-sm" data-internal="${c.ref}">Add remark</button></details>
+            <div class="field" style="margin:12px 0 8px"><label for="int-${esc(c.ref)}" class="sr-only">Internal remark</label><textarea id="int-${esc(c.ref)}" rows="2" placeholder="Visible to staff only"></textarea></div>
+            <button type="button" class="btn btn-secondary btn-sm" data-internal="${esc(c.ref)}">Add remark</button></details>
         </div>
-        <div class="cr-side"><label for="st-${c.ref}">Change status:</label>
-          <select id="st-${c.ref}" data-status="${c.ref}">
+        <div class="cr-side"><label for="st-${esc(c.ref)}">Change status:</label>
+          <select id="st-${esc(c.ref)}" data-status="${esc(c.ref)}">
             ${c.status === 'received' ? '<option value="" selected disabled>Select status</option>' : ''}
             <option value="review" ${c.status === 'review' ? 'selected' : ''}>Under review</option>
             <option value="resolved" ${c.status === 'resolved' ? 'selected' : ''}>Closed</option></select></div></li>`;
