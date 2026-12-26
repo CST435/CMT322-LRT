@@ -29,6 +29,19 @@ const TYPE_TO_API = {
   schedule: 'WORK_SCHEDULE'
 };
 
+const CATEGORY_FROM_API = {
+  NOISE: 'Noise',
+  DUST: 'Dust',
+  BLOCKED_ACCESS: 'Blocked access',
+  TRAFFIC_CONGESTION: 'Traffic congestion',
+  DAMAGED_ROAD: 'Damaged road',
+  UNSAFE_WALKWAY: 'Unsafe walkway',
+  OTHER: 'Other'
+};
+const CATEGORY_TO_API = Object.fromEntries(Object.entries(CATEGORY_FROM_API).map(([k, v]) => [v, k]));
+const REPORT_STATUS_FROM_API = { RECEIVED: 'received', UNDER_REVIEW: 'review', CLOSED: 'resolved' };
+const REPORT_STATUS_TO_API = { review: 'UNDER_REVIEW', resolved: 'CLOSED' };
+
 // Fetch wrapper that handles JSON encoding/decoding, session cookies, and error handling.
 async function api(path, { method = 'GET', body = null, isForm = false } = {}) {
   const opts = { method, credentials: 'include', headers: {} };
@@ -54,6 +67,7 @@ async function api(path, { method = 'GET', body = null, isForm = false } = {}) {
       S.user = null;
       S.role = 'guest';
       S.notifications = [];
+      CONCERNS.length = 0;
       toast(msg);
       go('#/login');
     }
@@ -110,6 +124,45 @@ function mapAnnouncement(a, atts = []) {
   };
 }
 
+// The API stores times in UTC. Show them in Penang time (UTC+8), as 'YYYY-MM-DDTHH:MM'.
+function penangStamp(value = Date.now()) {
+  return new Date(new Date(value).getTime() + 8 * 3600 * 1000).toISOString().slice(0, 16);
+}
+function penangToday() { return penangStamp().slice(0, 10); }
+
+function mapConcern(f) {
+  const message = (m, text) => ({ date: penangStamp(m.created_at).slice(0, 10), time: penangStamp(m.created_at).slice(11), text });
+  return {
+    id: f.feedback_id,
+    ref: f.reference_no,
+    type: CATEGORY_FROM_API[f.category] || 'Other',
+    area: f.area,
+    station: f.nearest_station,
+    location: f.location_description,
+    date: penangStamp(f.submitted_at).slice(0, 10),
+    submitted: f.submitted_at,
+    status: REPORT_STATUS_FROM_API[f.status] || 'received',
+    reporter: f.user_id,
+    reporterName: f.reporter_name || '',
+    desc: f.description,
+    happened: penangStamp(f.incident_time),
+    media: (f.media || []).map(m => ({ url: m.url, video: m.is_video, name: f.reference_no })),
+    replies: (f.feedback_responses || []).map(r => ({ from: 'Project Officer', ...message(r, r.message) })),
+    internal: (f.internal_remarks || []).map(r => ({ by: r.officer_name, ...message(r, r.content) }))
+  };
+}
+
+// Reloads the reports this user may see. Returns true when something changed.
+async function loadConcerns() {
+  // Photo links are different on every request, so compare only how many there are
+  const snapshot = () => JSON.stringify(CONCERNS.map(c => ({ ...c, media: c.media.length })));
+  const before = snapshot();
+  const canSee = ['community', 'business', 'officer', 'admin'].includes(S.role);
+  const data = canSee ? await api('/api/feedback') : { feedback: [] };
+  CONCERNS.splice(0, CONCERNS.length, ...data.feedback.map(mapConcern));
+  return snapshot() !== before;
+}
+
 async function loadNotifications() {
   if (S.role === 'guest') { S.notifications = []; return; }
   const data = await api('/api/notifications');
@@ -121,11 +174,12 @@ async function loadSession() {
     const data = await api('/api/auth/me');
     S.user = mapUser(data.user);
     S.role = roleFromUser(data.user);
-    await loadNotifications();
+    await Promise.all([loadNotifications(), loadConcerns()]);
   } catch (err) {
     S.user = null;
     S.role = 'guest';
     S.notifications = [];
+    CONCERNS.length = 0;
   }
 }
 

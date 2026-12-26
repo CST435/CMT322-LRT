@@ -271,35 +271,8 @@ const BUSINESSES = [
 
 const CONCERN_TYPES = ['Noise', 'Dust', 'Blocked access', 'Traffic congestion', 'Damaged road', 'Unsafe walkway', 'Other'];
 
-const CONCERNS = [
-  { ref: 'FP-CR-26-0301', type: 'Noise', area: 'jelutong', station: 'jelutong', location: 'Lebuhraya Tun Dr Lim Chong Eu near Jelutong exit', date: '2026-10-08', status: 'resolved', reporter: 'u-com',
-    desc: 'Loud drilling after 11 pm on weeknights. We cannot sleep.',
-    replies: [{ from: 'Project Officer', date: '2026-10-10', text: 'Thank you. The contractor has been told to stop noisy works by 10:00 pm. We will check the site each night this week.' },
-              { from: 'Project Officer', date: '2026-10-16', text: 'Night checks found no noisy works after 10:00 pm. We are closing this report. Please report again if it happens.' }] },
-  { ref: 'FP-CR-26-0308', type: 'Noise', area: 'jelutong', station: 'jelutong', location: 'Jalan Jelutong, near the market', date: '2026-10-19', status: 'review', reporter: 'u-x1',
-    desc: 'Generator running all night beside the walkway.', replies: [] },
-  { ref: 'FP-CR-26-0315', type: 'Noise', area: 'jelutong', station: 'jelutong', location: 'Taman Jelutong flats', date: '2026-11-02', status: 'received', reporter: 'u-x2',
-    desc: 'Banging noise from the site at 5 am on Sunday.', replies: [] },
-  { ref: 'FP-CR-26-0304', type: 'Dust', area: 'gelugor', station: 'gelugor', location: 'Jalan Sultan Azlan Shah, near the flyover', date: '2026-10-12', status: 'review', reporter: 'u-x3',
-    desc: 'Heavy dust on cars and shop fronts every afternoon.', internal: [{ by: 'Nurul Huda binti Ismail', date: '2026-10-13', text: 'Contractor asked to add a wheel wash at the site exit. Check again on 20 Oct.' }],
-    replies: [{ from: 'Project Officer', date: '2026-10-14', text: 'Water spraying has been increased to four times a day. We are monitoring the dust level.' }] },
-  { ref: 'FP-CR-26-0311', type: 'Dust', area: 'gelugor', station: 'gelugor', location: 'Lorong Sultan Azlan Shah', date: '2026-10-27', status: 'received', reporter: 'u-com',
-    desc: 'Lorries leaving the site are dropping mud and dust on the road.', replies: [] },
-  { ref: 'FP-CR-26-0316', type: 'Dust', area: 'gelugor', station: 'gelugor', location: 'Gelugor flyover bus stop', date: '2026-11-03', status: 'received', reporter: 'u-x4',
-    desc: 'Dust blowing into the bus stop shelter. Elderly people waiting there are coughing.', replies: [] },
-  { ref: 'FP-CR-26-0306', type: 'Blocked access', area: 'georgetown', station: 'komtar', location: 'Jalan Magazine, shop row', date: '2026-10-15', status: 'resolved', reporter: 'u-x5',
-    desc: 'Barriers are blocking the entrance to our shop.', replies: [{ from: 'Project Officer', date: '2026-10-16', text: 'The barriers have been moved back by one metre so the entrance is clear.' }] },
-  { ref: 'FP-CR-26-0313', type: 'Blocked access', area: 'georgetown', station: 'komtar', location: 'Back lane off Jalan Magazine', date: '2026-10-30', status: 'review', reporter: 'u-x6',
-    desc: 'Lorry parked in the back lane, our delivery van cannot get in.', replies: [] },
-  { ref: 'FP-CR-26-0309', type: 'Traffic congestion', area: 'bayanlepas', station: 'bayanlepas', location: 'Jalan Mahsuri', date: '2026-10-22', status: 'resolved', reporter: 'u-x7',
-    desc: 'Traffic jam every evening at the diversion.', replies: [{ from: 'Project Officer', date: '2026-10-25', text: 'Traffic marshals are now on duty from 5:00 pm to 8:00 pm.' }] },
-  { ref: 'FP-CR-26-0317', type: 'Traffic congestion', area: 'bayanlepas', station: 'airport', location: 'Jalan Lapangan Terbang', date: '2026-11-04', status: 'received', reporter: 'u-x8',
-    desc: 'Worried about getting to the airport on time during the lane closure.', replies: [] },
-  { ref: 'FP-CR-26-0310', type: 'Damaged road', area: 'sgnibong', station: 'sgnibong', location: 'Slip road to Sungai Nibong bus terminal', date: '2026-10-24', status: 'review', reporter: 'u-com',
-    desc: 'Large pothole after the drain works. Motorcycles have to swerve.', replies: [{ from: 'Project Officer', date: '2026-10-26', text: 'Temporary patching done. Full resurfacing is planned from 9 November.' }] },
-  { ref: 'FP-CR-26-0312', type: 'Unsafe walkway', area: 'jelutong', station: 'jelutong', location: 'Temporary walkway on Jalan Jelutong', date: '2026-10-29', status: 'received', reporter: 'u-x9',
-    desc: 'The handrail is loose near the crossing.', replies: [] }
-];
+/* Concern reports: filled from the API by loadConcerns() in api.js. */
+const CONCERNS = [];
 
 const ACCESS_TYPES = ['Delivery window', 'Temporary signage', 'Safe walkway', 'Other'];
 
@@ -381,33 +354,6 @@ const REGISTERED_USERS = [
 ];
 
 /* Who reported each concern (shown to project officers). */
-const REPORTERS = {
-  'u-com': { uid: 'CU-10001', name: 'Tan Mei Ling' },
-  'u-biz': { uid: 'BO-20001', name: 'Ahmad Faizal bin Rahman' },
-  'u-x1': { uid: 'CU-10023', name: 'Lee Chong Hock' },
-  'u-x2': { uid: 'CU-10041', name: 'Siti Aishah binti Omar' },
-  'u-x3': { uid: 'BO-20017', name: 'Ganesan a/l Muthu' },
-  'u-x4': { uid: 'CU-10058', name: 'Chan Wai Kit' },
-  'u-x5': { uid: 'BO-20009', name: 'Nor Azlina binti Hassan' },
-  'u-x6': { uid: 'BO-20012', name: 'Teoh Beng Huat' },
-  'u-x7': { uid: 'CU-10066', name: 'Kavitha a/p Rajan' },
-  'u-x8': { uid: 'CU-10072', name: 'Mohd Hafiz bin Rahim' },
-  'u-x9': { uid: 'CU-10085', name: 'Ong Mei Fong' },
-  guest: { uid: 'Not logged in', name: 'Member of the public' }
-};
-/* When each problem happened (date and time range). */
-const HAPPENED = {
-  'FP-CR-26-0301': ['2026-10-07', '23:00', '01:00'], 'FP-CR-26-0308': ['2026-10-18', '22:00', '06:00'],
-  'FP-CR-26-0315': ['2026-11-01', '05:00', '06:30'], 'FP-CR-26-0304': ['2026-10-12', '14:00', '17:00'],
-  'FP-CR-26-0311': ['2026-10-27', '08:00', '10:00'], 'FP-CR-26-0316': ['2026-11-03', '07:30', '09:00']
-};
-CONCERNS.forEach(c => {
-  const h = HAPPENED[c.ref];
-  c.happened = c.happened || (h ? { date: h[0], from: h[1], to: h[2] } : { date: c.date, from: '09:00', to: '11:00' });
-  c.replies.forEach(r => { if (!r.time) r.time = '10:30'; });
-  (c.internal || []).forEach(r => { if (!r.time) r.time = '16:15'; });
-});
-
 /* Photo credits for the business photos (all from Wikimedia Commons, free licences). */
 const PHOTO_CREDITS = {
   "b01": {

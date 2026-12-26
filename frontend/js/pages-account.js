@@ -25,7 +25,7 @@ function fmt12(hm) {
   const [h, m] = hm.split(':').map(Number);
   return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
 }
-function fmtHappened(h) { return h ? `${fmtDate(h.date)}, ${fmt12(h.from)} to ${fmt12(h.to)}` : '-'; }
+function mediaBox(c) { return c.media.length ? `<div class="thumbs">${c.media.map(m => `<a href="${esc(m.url)}" target="_blank" rel="noopener" aria-label="Open the ${m.video ? 'video' : 'photo'} in a new tab">${mediaThumb(m)}</a>`).join('')}</div>` : ''; }
 function timePick(id, label, value) {
   let [h, m] = value ? value.split(':').map(Number) : [NaN, NaN];
   const ap = isNaN(h) ? '' : (h < 12 ? 'am' : 'pm');
@@ -42,7 +42,6 @@ function readTime(id) {
   const hh = (Number(h) % 12) + (ap === 'pm' ? 12 : 0);
   return `${String(hh).padStart(2, '0')}:${m}`;
 }
-function reporterOf(c) { return REPORTERS[c.reporter] || { uid: c.reporter, name: 'Registered user' }; }
 function msgList(items, who) {
   return items.length ? `<ul class="msg-list">${items.map(r => `<li class="msg"><p class="msg-head"><strong>${esc(r[who])}</strong> <span>${esc(fmtDate(r.date))}${r.time ? `, ${esc(fmt12(r.time))}` : ''}</span></p><p>${esc(r.text)}</p></li>`).join('')}</ul>` : '';
 }
@@ -278,7 +277,7 @@ function pageMyAreas() {
 }
 
 function pageMyReports() {
-  const list = myReports().slice().sort((a, b) => b.date.localeCompare(a.date));
+  const list = myReports();
   const tabs = [['all', 'All'], ['received', 'Received'], ['review', 'Under review'], ['resolved', 'Closed']];
   const card = r => `<article class="card ticket" data-st="${r.status}">
       <div class="section-head" style="margin-bottom:12px"><h2 style="font-size:var(--fs-h3)">${esc(r.type)}: ${esc(r.location)}</h2>${badge(REPORT_STATUS[r.status])}</div>
@@ -286,9 +285,9 @@ function pageMyReports() {
       <dl class="dl ticket-dl">
         <dt>Category</dt><dd>${esc(r.type)}</dd>
         <dt>Location</dt><dd>${esc(r.location)}, ${esc(areaName(r.area))}</dd>
-        <dt>Happened on</dt><dd>${esc(fmtHappened(r.happened))}</dd>
+        <dt>Happened on</dt><dd>${esc(fmtDateTime(r.happened))}</dd>
       </dl>
-      <div class="issue-box"><h3 class="sub-h">Issue description</h3><p>${esc(r.desc)}</p></div>
+      <div class="issue-box"><h3 class="sub-h">Issue description</h3><p>${esc(r.desc)}</p>${mediaBox(r)}</div>
       ${replyThread(r.replies)}</article>`;
   const html = head({ crumbs: [['Your Tickets']], title: 'Your Tickets',
     action: `<a class="btn" href="#/report">Report a new problem</a>` }) +
@@ -308,14 +307,17 @@ function pageMyReports() {
 }
 
 /* ---------- Report a Problem (5 steps) ---------- */
+const MEDIA_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm', 'video/quicktime'];
+const MAX_MEDIA_MB = 25;
+function newReport() { return { step: 1, type: '', desc: '', when: { date: '', time: '' }, station: '', lat: null, lng: null, landmark: '', photos: [] }; }
 function pageReport() {
-  S.report = { step: 1, type: '', desc: '', when: { date: '', from: '', to: '' }, station: '', lat: null, lng: null, landmark: '', photos: [], email: '' };
+  S.report = newReport();
   const html = head({ crumbs: [['Report a Problem']], title: 'Report a problem', desc: 'Tell us about noise, dust, blocked access, unsafe walkways or other problems from the works. It takes about 3 minutes.' }) +
     body('<div id="rp" class="form" style="max-width:760px"></div>');
   return { title: 'Report a Problem', html, after: () => reportStep() };
 }
 const RP_STEPS = ['Type of problem', 'Description', 'Location', 'Photos or video', 'Check and send'];
-function mediaThumb(p) { return p.video ? `<video src="${p.url}" controls muted aria-label="Video: ${esc(p.name)}"></video>` : `<img src="${p.url}" alt="Photo: ${esc(p.name)}">`; }
+function mediaThumb(p) { return p.video ? `<video src="${esc(p.url)}" controls muted aria-label="Video: ${esc(p.name)}"></video>` : `<img src="${esc(p.url)}" alt="Photo: ${esc(p.name)}">`; }
 function reportStep(focus) {
   cleanupMaps();
   const R = S.report, el = $('#rp');
@@ -328,11 +330,10 @@ function reportStep(focus) {
       ${CONCERN_TYPES.map((t, i) => `<label class="choice choice-card"><input type="radio" name="rp-type" ${i === 0 ? 'id="rp-type"' : ''} value="${esc(t)}" ${R.type === t ? 'checked' : ''}><span><strong>${esc(t)}</strong></span></label>`).join('')}</fieldset>`;
   } else if (R.step === 2) {
     inner = `${textareaField({ id: 'rp-desc', label: 'What is the problem?', required: true, value: R.desc })}
-      <fieldset class="field"><legend>When did it happen?</legend>
-        <div class="when-date"><label for="rp-date" class="small">Date</label><input type="date" id="rp-date" max="${DEMO_TODAY}" value="${esc(R.when.date)}"></div>
+      <fieldset class="field"><legend>When did it start?</legend>
+        <div class="when-date"><label for="rp-date" class="small">Date</label><input type="date" id="rp-date" max="${penangToday()}" value="${esc(R.when.date)}"></div>
         <div class="when-row">
-          <div><span class="small label-sm">From</span>${timePick('rp-from', 'From', R.when.from)}</div>
-          <div><span class="small label-sm">To</span>${timePick('rp-to', 'To', R.when.to)}</div>
+          <div><span class="small label-sm">Time</span>${timePick('rp-time', 'Time', R.when.time)}</div>
         </div></fieldset>`;
   } else if (R.step === 3) {
     inner = `<div class="field"><span class="label">Where is the problem?</span>
@@ -342,8 +343,8 @@ function reportStep(focus) {
       ${selectField({ id: 'rp-station', label: 'Or choose the nearest station', options: STATIONS.map(s => [s.id, `${s.name} (${areaName(s.area)})`]), value: R.station, placeholder: 'Choose a station' })}
       ${inputField({ id: 'rp-landmark', label: 'Street name or landmark', value: R.landmark })}`;
   } else if (R.step === 4) {
-    inner = `<div class="field"><label for="rp-photos">Add photos or video</label><span class="hint">Optional. Up to 3 files.</span>
-      <input type="file" id="rp-photos" accept="image/*,video/*" multiple>
+    inner = `<div class="field"><label for="rp-photos">Add photos or video</label><span class="hint">Optional. Up to 3 files, ${MAX_MEDIA_MB} MB each. JPG, PNG, WebP, GIF, MP4, WebM or MOV.</span>
+      <input type="file" id="rp-photos" accept="${MEDIA_TYPES.join(',')}" multiple>
       <div class="thumbs" id="rp-thumbs">${R.photos.map(mediaThumb).join('')}</div>
       <p class="small muted" id="rp-photo-msg">${R.photos.length ? `${R.photos.length} file${R.photos.length > 1 ? 's' : ''} added.` : 'No photos or videos added.'}</p></div>`;
   } else if (R.step === 5) {
@@ -352,12 +353,11 @@ function reportStep(focus) {
       <dl class="dl panel" style="margin-bottom:24px">
         <dt>Type of problem</dt><dd>${esc(R.type)} <button type="button" class="link-btn" data-goto="1">Change</button></dd>
         <dt>Description</dt><dd>${esc(R.desc)} <button type="button" class="link-btn" data-goto="2">Change</button></dd>
-        <dt>Happened on</dt><dd>${esc(fmtHappened(R.when))} <button type="button" class="link-btn" data-goto="2">Change</button></dd>
+        <dt>Happened on</dt><dd>${esc(fmtDateTime(`${R.when.date}T${R.when.time}`))} <button type="button" class="link-btn" data-goto="2">Change</button></dd>
         <dt>Location</dt><dd>${R.lat ? 'Pin on map, ' : ''}near ${esc(st.name)} station (${esc(areaName(st.area))})${R.landmark ? `<br>${esc(R.landmark)}` : ''} <button type="button" class="link-btn" data-goto="3">Change</button></dd>
         <dt>Photos or video</dt><dd>${R.photos.length ? `${R.photos.length} added` : 'None'} <button type="button" class="link-btn" data-goto="4">Change</button></dd>
       </dl>
-      ${loggedIn() ? `<p>We will send updates to <strong>${esc(user().email)}</strong> and show them in Your Tickets.</p>`
-        : inputField({ id: 'rp-email', label: 'Email for updates (optional)', type: 'email', value: R.email })}`;
+      <p>We will show updates in Your Tickets and in your notifications.</p>`;
   }
   el.innerHTML = `${prog}<form id="rp-form" novalidate>${inner}${nav(R.step === 5 ? 'Send report' : 'Continue')}</form>`;
   const form = $('#rp-form');
@@ -378,45 +378,71 @@ function reportStep(focus) {
   }
   if (R.step === 4) {
     $('#rp-photos').addEventListener('change', e => {
-      const files = [...e.target.files].filter(f => f.type.startsWith('image/') || f.type.startsWith('video/'));
-      R.photos = [...R.photos, ...files.map(f => ({ name: f.name, url: URL.createObjectURL(f), video: f.type.startsWith('video/') }))].slice(0, 3);
+      const picked = [...e.target.files];
+      const files = picked.filter(f => MEDIA_TYPES.includes(f.type) && f.size > 0 && f.size <= MAX_MEDIA_MB * 1024 * 1024);
+      const tooMany = R.photos.length + files.length > 3;
+      R.photos = [...R.photos, ...files.map(f => ({ name: f.name, file: f, url: URL.createObjectURL(f), video: f.type.startsWith('video/') }))].slice(0, 3);
+      e.target.value = '';
       $('#rp-thumbs').innerHTML = R.photos.map(mediaThumb).join('');
-      $('#rp-photo-msg').textContent = `${R.photos.length} file${R.photos.length > 1 ? 's' : ''} added.${files.length + R.photos.length > 3 ? ' Only the first 3 are kept.' : ''}`;
+      $('#rp-photo-msg').textContent = `${R.photos.length} file${R.photos.length > 1 ? 's' : ''} added.${tooMany ? ' Only the first 3 are kept.' : ''}${files.length < picked.length ? ` Some files were skipped: wrong type or larger than ${MAX_MEDIA_MB} MB.` : ''}`;
     });
   }
 
-  form.addEventListener('submit', e => {
+  form.addEventListener('submit', async e => {
     e.preventDefault();
     const errs = [];
     if (R.step === 1) { const c = $('input[name=rp-type]:checked'); if (!c) errs.push({ id: 'rp-type', msg: 'Choose the kind of problem.' }); else R.type = c.value; }
     if (R.step === 2) {
-      R.desc = val('rp-desc'); R.when = { date: val('rp-date'), from: readTime('rp-from'), to: readTime('rp-to') };
+      R.desc = val('rp-desc'); R.when = { date: val('rp-date'), time: readTime('rp-time') };
       if (R.desc.length < 10) errs.push({ id: 'rp-desc', msg: R.desc ? 'More description, at least 10 characters.' : 'Describe the problem.' });
       if (!R.when.date) errs.push({ id: 'rp-date', msg: 'Choose the date it happened.' });
-      else if (R.when.date > DEMO_TODAY) errs.push({ id: 'rp-date', msg: 'The date cannot be in the future.' });
-      if (!R.when.from) errs.push({ id: 'rp-from-h', msg: 'Choose the start time (hour and am or pm).' });
-      if (!R.when.to) errs.push({ id: 'rp-to-h', msg: 'Choose the end time (hour and am or pm).' });
+      else if (R.when.date > penangToday()) errs.push({ id: 'rp-date', msg: 'The date cannot be in the future.' });
+      if (!R.when.time) errs.push({ id: 'rp-time-h', msg: 'Choose the time (hour and am or pm).' });
+      else if (R.when.date === penangToday() && `${R.when.date}T${R.when.time}` > penangStamp()) errs.push({ id: 'rp-time-h', msg: 'The time cannot be in the future.' });
     }
     if (R.step === 3) { R.station = val('rp-station'); R.landmark = val('rp-landmark'); if (!R.station && !R.lat) errs.push({ id: 'rp-station', msg: 'Place a pin on the map or choose the nearest station.' }); }
-    if (R.step === 5 && !loggedIn()) { R.email = val('rp-email'); if (R.email && !validEmail(R.email)) errs.push({ id: 'rp-email', msg: 'Enter an email address in the right format, or leave it blank.' }); }
     if (!showErrors(form, errs)) return;
     if (R.step < 5) { R.step++; reportStep(true); return; }
     // Send
     const st = R.station ? station(R.station) : nearestStation(R.lat, R.lng);
-    const next = Math.max(...CONCERNS.map(c => +c.ref.slice(-4))) + 1;
-    const ref = `FP-CR-26-${String(next).padStart(4, '0')}`;
-    CONCERNS.push({ ref, type: R.type, area: st.area, station: st.id, location: R.landmark || `Near ${st.name} station`, date: DEMO_TODAY, status: 'received',
-      reporter: loggedIn() ? user().id : 'guest', desc: R.desc, happened: { ...R.when }, replies: [], photos: R.photos.length });
-    notify('officer', `New concern report ${ref} (${R.type}, ${areaName(st.area)}).`, '#/concerns');
+    const btn = $('button[type=submit]', form);
+    btn.disabled = true;
+    let ref, failed = 0;
+    try {
+      const { feedback } = await api('/api/feedback', { method: 'POST', body: {
+        category: CATEGORY_TO_API[R.type],
+        area: st.area,
+        nearest_station: st.id,
+        location_description: R.landmark || `Near ${st.name} station`,
+        latitude: R.lat,
+        longitude: R.lng,
+        description: R.desc,
+        incident_time: `${R.when.date}T${R.when.time}:00+08:00`
+      } });
+      ref = feedback.reference_no;
+      for (const p of R.photos) {
+        const fd = new FormData();
+        fd.append('file', p.file);
+        // The report is already saved, so a failed photo must not look like a failed report
+        try { await api(`/api/feedback/${encodeURIComponent(feedback.feedback_id)}/media`, { method: 'POST', body: fd, isForm: true }); } catch (err) { failed++; }
+      }
+    } catch (err) {
+      btn.disabled = false;
+      toast(err.message);
+      return;
+    }
+    await loadConcerns().catch(() => {}); // so the home page and Your Tickets show it
+    if (S.report !== R || !el.isConnected) { toast(`Report ${ref} sent.`); return; } // user moved to another page
     cleanupMaps();
     el.innerHTML = `<div class="progress"><div class="progress-bar"><span style="width:100%"></span></div></div>
       <div class="ref-box" tabindex="-1" id="rp-done">${icon('check')}<h2 style="margin:8px 0 0">Report sent</h2><p style="margin:4px 0 0">Your reference number is</p>
         <span class="ref">${ref}</span><p>Keep this number. We aim to reply within 3 working days.</p></div>
+      ${failed ? `<p class="callout">${failed} photo or video file(s) could not be uploaded. Your report was still sent.</p>` : ''}
       <h2 style="margin-top:28px">What happens next</h2>
-      <ol><li>A project officer reads your report and checks the site.</li><li>We reply ${loggedIn() ? 'in Your Tickets and by email' : R.email ? `by email to ${esc(R.email)}` : 'if you call the hotline with your reference number'}.</li><li>The report is marked Resolved when the problem is fixed.</li></ol>
-      <div class="btn-row">${loggedIn() ? `<a class="btn" href="#/tickets">${icon('list')}View your tickets</a>` : ''}<a class="btn btn-secondary" href="#/">${icon('map')}Back to the live map</a><button type="button" class="btn btn-secondary" id="rp-again">Report another problem</button></div>`;
+      <ol><li>A project officer reads your report and checks the site.</li><li>We reply in Your Tickets, and you get a notification.</li><li>The report is marked Closed when the problem is fixed.</li></ol>
+      <div class="btn-row"><a class="btn" href="#/tickets">${icon('list')}View your tickets</a><a class="btn btn-secondary" href="#/">${icon('map')}Back to the live map</a><button type="button" class="btn btn-secondary" id="rp-again">Report another problem</button></div>`;
     $('#rp-done').focus();
-    $('#rp-again').addEventListener('click', () => { S.report = { step: 1, type: '', desc: '', when: { date: '', from: '', to: '' }, station: '', lat: null, lng: null, landmark: '', photos: [], email: '' }; reportStep(true); });
+    $('#rp-again').addEventListener('click', () => { S.report = newReport(); reportStep(true); });
   });
   if (focus) { const p = $('.progress p', el); if (p) { p.tabIndex = -1; p.focus(); } }
 }
@@ -732,20 +758,19 @@ function pageConcerns() {
   function after() {
     const confirmStep = (title, text) => askDialog({ title, text, confirmLabel: 'Confirm' }).then(v => v !== null);
     function item(c) {
-      const rp = reporterOf(c);
       return `<li class="cr-item">
         <div class="cr-main">
           <p class="cr-ref"><strong>${esc(c.ref)}</strong> &middot; ${esc(fmtDate(c.date))} &middot; ${esc(c.location)}</p>
-          <div class="cr-reporter"><span><strong>Reporter:</strong> ${esc(rp.name)}</span><span><strong>User ID:</strong> ${esc(rp.uid)}</span></div>
+          <div class="cr-reporter"><span><strong>Reporter:</strong> ${esc(c.reporterName)}</span><span><strong>User ID:</strong> ${esc(c.reporter.slice(0, 8).toUpperCase())}</span></div>
           <div class="issue-box"><h3 class="sub-h">Issue description</h3><p>${esc(c.desc)}</p>
-            <p class="small muted" style="margin:8px 0 0">Happened on ${esc(fmtHappened(c.happened))}${c.photos ? ` &middot; ${c.photos} photo or video file(s) attached` : ''}</p></div>
+            <p class="small muted" style="margin:8px 0 0">Happened on ${esc(fmtDateTime(c.happened))}</p>${mediaBox(c)}</div>
           <p class="cr-status"><strong>Current status:</strong> ${badge(REPORT_STATUS[c.status])}</p>
           <details class="cr-details"><summary>Reply to the reporter (${c.replies.length} so far)</summary>
             ${msgList(c.replies, 'from')}
             <div class="field" style="margin:12px 0 8px"><label for="rep-${c.ref}" class="sr-only">Reply</label><textarea id="rep-${c.ref}" rows="3" placeholder="Write a reply to the reporter"></textarea></div>
             <button type="button" class="btn btn-sm" data-reply="${c.ref}">Send reply</button></details>
-          <details class="cr-details"><summary>Internal remarks, staff only (${(c.internal || []).length})</summary>
-            ${msgList(c.internal || [], 'by')}
+          <details class="cr-details"><summary>Internal remarks, staff only (${c.internal.length})</summary>
+            ${msgList(c.internal, 'by')}
             <div class="field" style="margin:12px 0 8px"><label for="int-${c.ref}" class="sr-only">Internal remark</label><textarea id="int-${c.ref}" rows="2" placeholder="Visible to staff only"></textarea></div>
             <button type="button" class="btn btn-secondary btn-sm" data-internal="${c.ref}">Add remark</button></details>
         </div>
@@ -755,21 +780,29 @@ function pageConcerns() {
             <option value="review" ${c.status === 'review' ? 'selected' : ''}>Under review</option>
             <option value="resolved" ${c.status === 'resolved' ? 'selected' : ''}>Closed</option></select></div></li>`;
     }
+    // Save to the API, then reload so the page shows what is really stored
+    async function save(path, method, payload, done) {
+      try {
+        await api(path, { method, body: payload });
+        await loadConcerns();
+        toast(done);
+        return true;
+      } catch (err) { toast(err.message); return false; }
+    }
     function draw() {
       const area = val('cr-area'), type = val('cr-type'), status = val('cr-status');
       const groups = concernGroups(CONCERNS.filter(c => (!area || c.area === area) && (!type || c.type === type) && (!status || c.status === status)));
       $('#cr-groups').innerHTML = groups.length ? groups.map(g => `<section class="card cr-group">
         <div class="section-head" style="margin-bottom:12px"><h2 style="font-size:var(--fs-h3)">${esc(g.type)} in ${esc(areaName(g.area))} <span class="muted" style="font-weight:400">(${g.items.length} ${g.items.length === 1 ? 'report' : 'reports'})</span></h2>
           ${g.items.length >= 3 ? badge({ tone: 'red', icon: 'warn', label: 'High priority' }) : ''}</div>
-        <ul class="cr-list">${g.items.sort((a, b) => b.date.localeCompare(a.date)).map(item).join('')}</ul></section>`).join('')
+        <ul class="cr-list">${g.items.map(item).join('')}</ul></section>`).join('')
         : '<p class="empty">No reports match these filters.</p>';
       $$('[data-status]').forEach(s => s.addEventListener('change', async () => {
         const c = CONCERNS.find(x => x.ref === s.dataset.status), next = s.value;
         const ok = await confirmStep(`Change status of ${c.ref}?`, `The status will change to <strong>${esc(REPORT_STATUS[next].label)}</strong> and the reporter will be told.`);
         if (!ok) { s.value = c.status === 'received' ? '' : c.status; s.focus(); return; }
-        c.status = next;
-        if (c.reporter === USERS.community.id) notify('community', `Your report ${c.ref} is now: ${REPORT_STATUS[c.status].label}.`, '#/tickets');
-        toast(`${c.ref} marked as ${REPORT_STATUS[c.status].label}.`);
+        await save(`/api/feedback/${c.id}/status`, 'PATCH', { status: REPORT_STATUS_TO_API[next] }, `${c.ref} marked as ${REPORT_STATUS[next].label}.`);
+        if (!s.isConnected) return;
         draw();
         const again = $(`#st-${CSS.escape(c.ref)}`); if (again) again.focus();
       }));
@@ -777,19 +810,19 @@ function pageConcerns() {
         const c = CONCERNS.find(x => x.ref === b.dataset.reply), t = $(`#rep-${CSS.escape(c.ref)}`);
         if (!t.value.trim()) { t.setAttribute('aria-invalid', 'true'); t.focus(); toast('Type a reply before sending.'); return; }
         if (!await confirmStep('Send this reply?', `The reporter of ${esc(c.ref)} will see this reply.`)) { b.focus(); return; }
-        c.replies.push({ from: 'Project Officer', date: DEMO_TODAY, time: new Date().toTimeString().slice(0, 5), text: t.value.trim() });
-        if (c.status === 'received') c.status = 'review';
-        if (c.reporter === USERS.community.id) notify('community', `Your report ${c.ref} has a new reply.`, '#/tickets');
-        toast(`Reply sent for ${c.ref}.`);
-        draw();
+        b.disabled = true;
+        const ok = await save(`/api/feedback/${c.id}/responses`, 'POST', { message: t.value.trim() }, `Reply sent for ${c.ref}.`);
+        b.disabled = false;
+        if (ok && b.isConnected) draw();
       }));
       $$('[data-internal]').forEach(b => b.addEventListener('click', async () => {
         const c = CONCERNS.find(x => x.ref === b.dataset.internal), t = $(`#int-${CSS.escape(c.ref)}`);
         if (!t.value.trim()) { t.setAttribute('aria-invalid', 'true'); t.focus(); toast('Type a remark before adding it.'); return; }
         if (!await confirmStep('Add this internal remark?', 'Only staff can see internal remarks. The reporter will not see it.')) { b.focus(); return; }
-        (c.internal = c.internal || []).push({ by: USERS.officer.name, date: DEMO_TODAY, time: new Date().toTimeString().slice(0, 5), text: t.value.trim() });
-        toast(`Internal remark added to ${c.ref}.`);
-        draw();
+        b.disabled = true;
+        const ok = await save(`/api/feedback/${c.id}/remarks`, 'POST', { content: t.value.trim() }, `Internal remark added to ${c.ref}.`);
+        b.disabled = false;
+        if (ok && b.isConnected) draw();
       }));
     }
     ['cr-area', 'cr-type', 'cr-status'].forEach(id => $('#' + id).addEventListener('change', draw));
@@ -882,9 +915,9 @@ function weekStart(iso) {
 function pageConcernSummary() {
   const byType = CONCERN_TYPES.map(t => [t, CONCERNS.filter(c => c.type === t).length]).filter(r => r[1]).sort((a, b) => b[1] - a[1]);
   const byArea = AREAS.map(a => [a.name, CONCERNS.filter(c => c.area === a.id).length]).sort((a, b) => b[1] - a[1]);
-  const first = weekStart(CONCERNS.map(c => c.date).sort()[0]);
+  const first = weekStart(CONCERNS.map(c => c.date).sort()[0] || penangToday());
   const weeks = [];
-  for (let d = new Date(first + 'T00:00:00Z'); d.toISOString().slice(0, 10) <= DEMO_TODAY; d.setUTCDate(d.getUTCDate() + 7)) weeks.push(d.toISOString().slice(0, 10));
+  for (let d = new Date(first + 'T00:00:00Z'); d.toISOString().slice(0, 10) <= penangToday(); d.setUTCDate(d.getUTCDate() + 7)) weeks.push(d.toISOString().slice(0, 10));
   const perWeek = weeks.map(w => [w, CONCERNS.filter(c => weekStart(c.date) === w).length]);
   const wmax = Math.max(1, ...perWeek.map(w => w[1]));
   const types = byType.map(t => t[0]);
@@ -892,7 +925,7 @@ function pageConcernSummary() {
   const html = head({ crumbs: [['Feedback Summary']], title: 'Feedback Summary', desc: `All ${CONCERNS.length} concern reports from the public, by type, area and week.` }) +
   body(`
     <div class="grid g2">
-      <section class="card"><h2>By type of problem</h2>${bars(byType)}</section>
+      <section class="card"><h2>By type of problem</h2>${byType.length ? bars(byType) : '<p class="empty">No reports yet.</p>'}</section>
       <section class="card"><h2>By area</h2>${bars(byArea)}</section>
     </div>
     <section class="card section"><div class="section-head" style="margin-bottom:4px"><h2 style="margin:0">Weekly Reports</h2>

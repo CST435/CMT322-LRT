@@ -340,7 +340,7 @@ async function loginWithApi(email, password) {
   const data = await api('/api/auth/login', { method: 'POST', body: { email, password } });
   S.user = mapUser(data.user);
   S.role = roleFromUser(data.user);
-  await Promise.all([loadAnnouncements(), loadNotifications()]);
+  await Promise.all([loadAnnouncements(), loadNotifications(), loadConcerns()]);
   const next = S.loginNext; S.loginNext = null;
   toast(`Logged in as ${S.user.name} (${ROLES[S.role]})`);
   go(next && !/login|register/.test(next) ? next : landingFor(S.role));
@@ -350,6 +350,7 @@ async function logout() {
   S.user = null;
   S.role = 'guest';
   S.notifications = [];
+  CONCERNS.length = 0;
   closeMenu(false);
   try { await loadAnnouncements(); } catch (e) { /* ignore offline */ }
   toast('You have logged out.');
@@ -541,6 +542,15 @@ function resolve(parts) {
 }
 function allowed(r) { return !r.roles || r.roles.includes(S.role); }
 
+/* Pages that show concern reports: check for new reports and replies each time one is opened. */
+const CONCERN_PAGES = ['dashboard', 'my-reports', 'concerns', 'concern-summary'];
+async function refreshConcerns() {
+  const hash = location.hash;
+  try {
+    if (await loadConcerns() && location.hash === hash) render();
+  } catch (err) { toast(err.message); }
+}
+
 function render() {
   closeMenu(false);
   cleanupMaps();
@@ -559,6 +569,7 @@ function render() {
   const h1 = $('#main h1');
   if (h1 && S.rendered) h1.focus({ preventScroll: true });
   S.rendered = true;
+  if (CONCERN_PAGES.includes(r.key) && allowed(r)) refreshConcerns();
 }
 
 async function start() {
@@ -738,7 +749,7 @@ function pageHome() {
 
 /* Community users: their own tickets, shown on the home page under the map. */
 function homeTickets() {
-  const list = myReports().slice().sort((a, b) => b.date.localeCompare(a.date));
+  const list = myReports();
   const open = list.filter(r => r.status !== 'resolved').length;
   const rows = list.slice(0, 3).map(r => `<li>
       <span class="grow"><a href="#/tickets"><strong>${esc(r.type)}: ${esc(r.location)}</strong></a><br>
@@ -1060,7 +1071,7 @@ function pageRegister() {
         if (role === 'community' || role === 'business') {
           S.user = mapUser(data.user);
           S.role = roleFromUser(data.user);
-          await Promise.all([loadAnnouncements(), loadNotifications()]);
+          await Promise.all([loadAnnouncements(), loadNotifications(), loadConcerns()]);
           toast(data.message || 'Account created.');
           go(landingFor(S.role));
           return;

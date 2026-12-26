@@ -24,6 +24,8 @@ class Settings:
     SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
     SUPABASE_SERVICE_ROLE_KEY: str = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
     STORAGE_BUCKET: str = os.getenv("STORAGE_BUCKET", "uploads").strip()
+    # Report photos can use a separate private bucket; defaults to the main one
+    FEEDBACK_BUCKET: str = os.getenv("FEEDBACK_BUCKET", "").strip() or STORAGE_BUCKET
     SESSION_IDLE_MINUTES: int = int(os.getenv("SESSION_IDLE_MINUTES", "30"))
     VALID_STAFF_IDS: set[str] = {
         s.strip().upper()
