@@ -42,6 +42,16 @@ const CATEGORY_TO_API = Object.fromEntries(Object.entries(CATEGORY_FROM_API).map
 const REPORT_STATUS_FROM_API = { RECEIVED: 'received', UNDER_REVIEW: 'review', CLOSED: 'resolved' };
 const REPORT_STATUS_TO_API = { review: 'UNDER_REVIEW', resolved: 'CLOSED' };
 
+const BIZ_STATUS_FROM_API = { OPEN: 'open', LIMITED_ACCESS: 'limited', TEMPORARILY_CLOSED: 'closed' };
+const BIZ_STATUS_TO_API = { open: 'OPEN', limited: 'LIMITED_ACCESS', closed: 'TEMPORARILY_CLOSED' };
+const ACCESS_TYPE_FROM_API = {
+  DELIVERY_WINDOW: 'Delivery window',
+  TEMPORARY_SIGNAGE: 'Temporary signage',
+  SAFE_WALKWAY: 'Safe walkway',
+  OTHER: 'Other'
+};
+const ACCESS_TYPE_TO_API = Object.fromEntries(Object.entries(ACCESS_TYPE_FROM_API).map(([k, v]) => [v, k]));
+
 // Fetch wrapper that handles JSON encoding/decoding, session cookies, and error handling.
 async function api(path, { method = 'GET', body = null, isForm = false } = {}) {
   const opts = { method, credentials: 'include', headers: {} };
@@ -66,8 +76,8 @@ async function api(path, { method = 'GET', body = null, isForm = false } = {}) {
     if (res.status === 401 && S.role !== 'guest' && !path.startsWith('/api/auth/')) {
       S.user = null;
       S.role = 'guest';
-      S.notifications = [];
-      CONCERNS.length = 0;
+      clearUserData();
+      loadBusinesses().catch(() => {}); // drop this user's own unlisted premises
       toast(msg);
       go('#/login');
     }
@@ -152,15 +162,88 @@ function mapConcern(f) {
   };
 }
 
-// Reloads the reports this user may see. Returns true when something changed.
+function mapBusiness(b) {
+  return {
+    id: b.business_id,
+    mine: b.is_mine,
+    listed: Boolean(b.address), // premises made at registration have no address until the owner adds it
+    name: b.name,
+    category: b.category,
+    address: b.address,
+    area: b.area,
+    station: b.nearest_station,
+    lat: b.latitude,
+    lng: b.longitude,
+    status: BIZ_STATUS_FROM_API[b.operating_status] || 'open',
+    note: b.status_message,
+    howToGet: b.access_route_info,
+    parking: b.parking_info,
+    phone: b.contact_number,
+    hours: b.opening_hours,
+    photo: b.photo_url
+  };
+}
+
+function mapAccessRequest(r) {
+  return {
+    id: r.request_id,
+    ref: r.reference_no,
+    biz: r.business_id,
+    bizName: r.business_name,
+    bizAddress: r.business_address,
+    area: r.business_area,
+    ownerName: r.owner_name,
+    type: ACCESS_TYPE_FROM_API[r.request_type] || 'Other',
+    date: r.preferred_date,
+    time: r.preferred_time_slot,
+    details: r.description,
+    submitted: penangStamp(r.submitted_at).slice(0, 10),
+    status: r.status.toLowerCase(),
+    remarks: r.officer_remarks
+  };
+}
+
+// Puts new items into a shared list. Returns true when something changed.
+function replaceList(list, items, snapshot = x => x) {
+  const before = JSON.stringify(list.map(snapshot));
+  list.splice(0, list.length, ...items);
+  return JSON.stringify(list.map(snapshot)) !== before;
+}
+
+// Each loader fetches only what this user's role may see.
 async function loadConcerns() {
-  // Photo links are different on every request, so compare only how many there are
-  const snapshot = () => JSON.stringify(CONCERNS.map(c => ({ ...c, media: c.media.length })));
-  const before = snapshot();
   const canSee = ['community', 'business', 'officer', 'admin'].includes(S.role);
   const data = canSee ? await api('/api/feedback') : { feedback: [] };
-  CONCERNS.splice(0, CONCERNS.length, ...data.feedback.map(mapConcern));
-  return snapshot() !== before;
+  // Photo links are different on every request, so compare only how many there are
+  return replaceList(CONCERNS, data.feedback.map(mapConcern), c => ({ ...c, media: c.media.length }));
+}
+
+async function loadBusinesses() {
+  const data = await api('/api/businesses');
+  return replaceList(BUSINESSES, data.businesses.map(mapBusiness));
+}
+
+async function loadAccessRequests() {
+  const canSee = ['business', 'officer', 'admin'].includes(S.role);
+  const data = canSee ? await api('/api/access-requests') : { access_requests: [] };
+  return replaceList(ACCESS_REQUESTS, data.access_requests.map(mapAccessRequest));
+}
+
+async function loadPendingAccounts() {
+  const data = S.role === 'admin' ? await api('/api/admin/pending-accounts') : { accounts: [] };
+  return replaceList(PENDING_ACCOUNTS, data.accounts.map(a => ({ name: a.name, role: ROLE_FROM_API[a.role] })));
+}
+
+// Everything the pages need. Called at start and whenever the user logs in or out.
+function loadAllData() {
+  return Promise.all([loadAnnouncements(), loadNotifications(), loadConcerns(), loadBusinesses(), loadAccessRequests(), loadPendingAccounts()]);
+}
+
+function clearUserData() {
+  S.notifications = [];
+  CONCERNS.length = 0;
+  ACCESS_REQUESTS.length = 0;
+  PENDING_ACCOUNTS.length = 0;
 }
 
 async function loadNotifications() {
@@ -174,12 +257,10 @@ async function loadSession() {
     const data = await api('/api/auth/me');
     S.user = mapUser(data.user);
     S.role = roleFromUser(data.user);
-    await Promise.all([loadNotifications(), loadConcerns()]);
   } catch (err) {
     S.user = null;
     S.role = 'guest';
-    S.notifications = [];
-    CONCERNS.length = 0;
+    clearUserData();
   }
 }
 
