@@ -8,9 +8,9 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from app.config import settings
 from app.database import get_supabase
-from app.routers.auth import send_notification
+from app.routers.auth import notify_officers, send_notification
 from app.schemas.feedback import FeedbackIn, FeedbackStatusIn, RemarkIn, ResponseIn
-from app.security import clean_text, get_current_user, require_role
+from app.security import clean_text, get_current_user, require_role, required_text
 
 router = APIRouter(prefix="/api/feedback", tags=["Module 3: Feedback"])
 
@@ -49,38 +49,6 @@ def _new_reference_no(sb) -> str:
         ref = f"FP-CR-{date.today():%y}-{secrets.randbelow(900000) + 100000}"
         if not sb.table("feedback").select("feedback_id").eq("reference_no", ref).limit(1).execute().data:
             return ref
-
-
-def _required_text(text: str, min_length: int, message: str) -> str:
-    """Clean the text, then check it again because removing HTML tags can leave it empty."""
-    cleaned = clean_text(text)
-    if len(cleaned) < min_length:
-        raise HTTPException(400, message)
-    return cleaned
-
-
-def _notify_officers(sb, feedback: dict) -> None:
-    officers = (
-        sb.table("users")
-        .select("user_id")
-        .eq("role", "PROJECT_OFFICER")
-        .eq("account_status", "APPROVED")
-        .execute()
-        .data
-        or []
-    )
-    category = feedback["category"].replace("_", " ").capitalize()
-    rows = [
-        {
-            "user_id": o["user_id"],
-            "noti_description": f"New concern report {feedback['reference_no']} ({category}).",
-            "link": "#/concerns",
-            "is_read": False,
-        }
-        for o in officers
-    ]
-    if rows:
-        sb.table("notifications").insert(rows).execute()
 
 
 def _attach_media_links(sb, reports: list[dict]) -> None:
@@ -145,8 +113,8 @@ def submit_feedback(
         raise HTTPException(400, "The date and time cannot be in the future.")
     if (data.latitude is None) != (data.longitude is None):
         raise HTTPException(400, "Provide both latitude and longitude, or neither.")
-    description = _required_text(data.description, 10, "Describe the problem in at least 10 characters.")
-    location = _required_text(data.location_description, 2, "Enter the location.")
+    description = required_text(data.description, 10, "Describe the problem in at least 10 characters.")
+    location = required_text(data.location_description, 2, "Enter the location.")
 
     sb = get_supabase()
     row = sb.table("feedback").insert({
@@ -161,7 +129,8 @@ def submit_feedback(
         "description": description,
         "incident_time": data.incident_time.isoformat(),
     }).execute().data[0]
-    _notify_officers(sb, row)
+    category = data.category.replace("_", " ").capitalize()
+    notify_officers(f"New concern report {row['reference_no']} ({category}).", "#/concerns")
     return {"message": f"Report {row['reference_no']} sent.", "feedback": row}
 
 
@@ -222,7 +191,7 @@ def add_response(
     officer: dict = Depends(require_role("PROJECT_OFFICER")),
 ):
     """Reply to the reporter. The first reply also moves a new report to UNDER_REVIEW."""
-    message = _required_text(data.message, 1, "Type a reply before sending.")
+    message = required_text(data.message, 1, "Type a reply before sending.")
     sb = get_supabase()
     feedback = _get_feedback(sb, feedback_id)
     row = sb.table("feedback_responses").insert({
@@ -243,7 +212,7 @@ def add_remark(
     officer: dict = Depends(require_role("PROJECT_OFFICER")),
 ):
     """Add a staff-only remark. The reporter is not told and cannot see it."""
-    content = _required_text(data.content, 1, "Type a remark before adding it.")
+    content = required_text(data.content, 1, "Type a remark before adding it.")
     sb = get_supabase()
     _get_feedback(sb, feedback_id)
     row = sb.table("internal_remarks").insert({
