@@ -11,7 +11,7 @@ from app.config import settings
 from app.database import get_supabase
 
 COOKIE_NAME = "fp_session"
-SESSIONS: dict[str, dict] = {}      # {session_id: {"user_id": str, "last_active": float}}
+SESSIONS: dict[str, dict] = {}      # {session_id: {"user_id": str, "last_active": float, "csrf": str}}
 RESET_TOKENS: dict[str, dict] = {}  # {token: {"user_id": str, "expires": float}}
 
 
@@ -54,10 +54,13 @@ def _cookie_opts() -> dict:
     }
 
 
-def create_session(user_id: str, response: Response) -> None:
+def create_session(user_id: str, response: Response) -> str:
+    """Start a session, set its cookie, and return its CSRF token for the JSON reply."""
     sid = secrets.token_urlsafe(32) # Generate a secure random session ID
-    SESSIONS[sid] = {"user_id": user_id, "last_active": time.time()}
+    csrf = secrets.token_urlsafe(32)
+    SESSIONS[sid] = {"user_id": user_id, "last_active": time.time(), "csrf": csrf}
     response.set_cookie(COOKIE_NAME, sid, httponly=True, **_cookie_opts())
+    return csrf
 
 
 def delete_session(request: Request, response: Response) -> None:
@@ -83,7 +86,32 @@ def revoke_user_sessions(user_id: str) -> None:
         SESSIONS.pop(sid, None)
 
 
-# 4. Authentication & RBAC dependencies
+# 4. CSRF protection (runs before every route, see main.py)
+# Login and register have no token yet. Logout must work even from an old tab.
+CSRF_TOKEN_EXEMPT = {"/api/auth/login", "/api/auth/register", "/api/auth/logout"}
+
+
+def check_csrf(request: Request) -> None:
+    """Stop other websites from using a logged-in user's cookie to change data."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return  # these only read data
+
+    # Browsers always send Origin on requests from another website
+    origin = request.headers.get("origin")
+    if origin and origin not in settings.FRONTEND_ORIGINS:
+        raise HTTPException(403, "Requests from this website are not allowed.")
+
+    if request.url.path in CSRF_TOKEN_EXEMPT:
+        return
+    session = SESSIONS.get(request.cookies.get(COOKIE_NAME, ""))
+    if not session:
+        return  # no login to misuse; routes that need a login will return 401
+    token = request.headers.get("x-csrf-token", "")
+    if not secrets.compare_digest(token.encode(), session["csrf"].encode()):
+        raise HTTPException(403, "Security check failed. Please refresh the page and try again.")
+
+
+# 5. Authentication & RBAC dependencies
 def get_current_user(request: Request) -> dict:
     """Get the current user based on the session.
 
