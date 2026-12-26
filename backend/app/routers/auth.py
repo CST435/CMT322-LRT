@@ -19,7 +19,6 @@ from app.security import (
     COOKIE_NAME,
     RESET_TOKENS,
     SESSIONS,
-    clean_text,
     create_session,
     delete_session,
     get_current_user,
@@ -69,10 +68,10 @@ def notify_officers(description: str, link: str) -> None:
 def register(data: RegisterIn, response: Response):
     sb = get_supabase()
     email = data.email.lower()
-    name = clean_text(data.name)
-    phone = clean_text(data.phone_number)
-    premises = clean_text(data.premises_name)
-    officer_id = clean_text(data.officer_id).upper()
+    name = data.name
+    phone = data.phone_number
+    premises = data.premises_name
+    officer_id = (data.officer_id or "").upper()
 
     if data.role == "BUSINESS_OWNER" and not premises:
         raise HTTPException(400, "Business owners must provide a premises name.")
@@ -163,9 +162,9 @@ def update_profile(data: ProfileIn, user: dict = Depends(get_current_user)):
     sb = get_supabase()
     updates = {}
     if data.name is not None:
-        updates["name"] = clean_text(data.name)
+        updates["name"] = data.name
     if data.phone_number is not None:
-        updates["phone_number"] = clean_text(data.phone_number)
+        updates["phone_number"] = data.phone_number
     if data.email is not None and data.email.lower() != user["email"]:
         email = data.email.lower()
         if sb.table("users").select("user_id").eq("email", email).neq("user_id", user["user_id"]).limit(1).execute().data:
@@ -234,7 +233,7 @@ def reject_account(user_id: str, data: ReasonIn, _admin: dict = Depends(require_
     res = get_supabase().table("users").update({"account_status": "REJECTED"}).eq("user_id", user_id).eq("account_status", "PENDING").execute()
     if not res.data:
         raise HTTPException(404, "Pending account not found.")
-    send_notification(user_id, f"Account rejected: {clean_text(data.reason)}", "#/account-status")
+    send_notification(user_id, f"Account rejected: {data.reason}", "#/account-status")
     revoke_user_sessions(user_id)
     return {"message": f"{res.data[0]['name']} rejected.", "user": public_user(res.data[0])}
 
@@ -257,7 +256,7 @@ def deactivate_user(user_id: str, data: ReasonIn, admin: dict = Depends(require_
     res = get_supabase().table("users").update({"account_status": "DEACTIVATED"}).eq("user_id", user_id).execute()
     if not res.data:
         raise HTTPException(404, "User not found.")
-    send_notification(user_id, f"Account deactivated: {clean_text(data.reason)}", "#/")
+    send_notification(user_id, f"Account deactivated: {data.reason}", "#/")
     revoke_user_sessions(user_id)
     return {"message": f"{res.data[0]['name']} deactivated.", "user": public_user(res.data[0])}
 
