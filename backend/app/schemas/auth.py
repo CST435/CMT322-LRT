@@ -1,18 +1,22 @@
 """Pydantic request schemas for Module 1 (User Management)."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, EmailStr, Field
+
+from app.security import safe_text
+
+Name = Annotated[str, safe_text(min_length=2, max_length=120, message="Enter your full name.")]
 
 
 class RegisterIn(BaseModel):
-    name: str = Field(..., min_length=2, max_length=120)
+    name: Name
     email: EmailStr
     password: str = Field(..., min_length=8, max_length=72)
     # AUTHORITY_ADMIN cannot be self-registered
     role: Literal["COMMUNITY_USER", "BUSINESS_OWNER", "PROJECT_OFFICER"]
-    phone_number: str = ""
-    premises_name: str | None = None
-    officer_id: str | None = None
+    phone_number: Annotated[str, safe_text(max_length=30)] = ""
+    premises_name: Annotated[str, safe_text(max_length=120)] | None = None
+    officer_id: Annotated[str, safe_text(max_length=30)] | None = None
 
 
 class LoginIn(BaseModel):
@@ -21,9 +25,9 @@ class LoginIn(BaseModel):
 
 
 class ProfileIn(BaseModel):
-    name: str | None = Field(None, min_length=2, max_length=120)
+    name: Name | None = None
     email: EmailStr | None = None
-    phone_number: str | None = None
+    phone_number: Annotated[str, safe_text(max_length=30)] | None = None
 
 
 class ForgotPasswordIn(BaseModel):
@@ -36,4 +40,4 @@ class ResetPasswordIn(BaseModel):
 
 
 class ReasonIn(BaseModel):
-    reason: str = Field(..., min_length=3, max_length=300)
+    reason: Annotated[str, safe_text(min_length=3, max_length=300, message="Enter a reason.")]
