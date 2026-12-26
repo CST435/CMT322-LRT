@@ -2,7 +2,7 @@
    and the Report a Problem wizard. Uses helpers from app.js. */
 
 /* ---------- Shared bits ---------- */
-function myBiz() { return BUSINESSES.filter(b => b.owner === USERS.business.id); }
+function myBiz() { return BUSINESSES.filter(b => b.mine); }
 function myReports() { const u = user(); return u ? CONCERNS.filter(c => c.reporter === u.id) : []; }
 function concernGroups(list = CONCERNS) {
   const g = {};
@@ -13,9 +13,6 @@ function maxDate(g) { return g.items.map(c => c.date).sort().pop(); }
 function statCard(href, num, label, sub = '', tone = '') {
   const tag = href ? 'a' : 'div';
   return `<${tag} class="stat-card ${tone}" ${href ? `href="${href}"` : ''}><span class="num">${num}</span><span class="lbl">${esc(label)}</span>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</${tag}>`;
-}
-function notify(role, text, href) {
-  (NOTIFICATIONS[role] = NOTIFICATIONS[role] || []).unshift({ id: 'n' + Date.now() + Math.random(), date: DEMO_TODAY, text, href, read: false });
 }
 function nearestStation(lat, lng) {
   return STATIONS.map(s => ({ s, d: (s.lat - lat) ** 2 + (s.lng - lng) ** 2 })).sort((a, b) => a.d - b.d)[0].s;
@@ -108,7 +105,7 @@ function dashCommunity() {
 
 function dashBusiness() {
   const mine = myBiz();
-  const reqs = ACCESS_REQUESTS.filter(r => r.owner === USERS.business.id);
+  const reqs = ACCESS_REQUESTS;
   const pending = reqs.filter(r => r.status === 'pending').length;
   const areas = [...new Set(mine.map(b => b.area))];
   const notices = activeNotices().filter(n => areas.includes(n.area));
@@ -141,13 +138,13 @@ function dashOfficer() {
     </div>
     <div class="section">
       <section><h2>Access requests to review</h2>
-        <ul class="task-list">${pend.map(r => `<li><span class="grow"><strong>${esc(bizById(r.biz).name)}</strong><br><span class="small muted">${esc(r.type)} on ${esc(fmtDate(r.date))} &middot; ${esc(r.id)}</span></span><a class="btn btn-sm" href="#/access/${r.id}">Review</a></li>`).join('') || '<li>Nothing to review.</li>'}</ul></section>
+        <ul class="task-list">${pend.map(r => `<li><span class="grow"><strong>${esc(r.bizName)}</strong><br><span class="small muted">${esc(r.type)} on ${esc(fmtDate(r.date))} &middot; ${esc(r.ref)}</span></span><a class="btn btn-sm" href="#/access/${r.id}">Review</a></li>`).join('') || '<li>Nothing to review.</li>'}</ul></section>
     </div>`);
   return { title: 'Dashboard', html };
 }
 
 function dashAdmin() {
-  const pendAcc = PENDING_ACCOUNTS.filter(a => a.status === 'pending');
+  const pendAcc = PENDING_ACCOUNTS;
   const outdated = ANNOUNCEMENTS.filter(n => n.status === 'published' && timing(n) === 'ended');
   const openRep = CONCERNS.filter(c => c.status !== 'resolved');
   const high = concernGroups(openRep).filter(g => g.items.length >= 3);
@@ -454,29 +451,37 @@ function pagePremises() {
     action: `<a class="btn" href="#/premises/new">${icon('plus')}Add another premises</a>` }) +
   body(`<div class="grid g2">${mine.map(b => `<article class="card biz-card">
       <div>${badge(BIZ_STATUS[b.status])}</div><h3><a href="#/business/${b.id}">${esc(b.name)}</a></h3>
-      <div class="meta">${esc(b.address)}</div>${bizNote(b) ? `<p class="note">${esc(bizNote(b))}</p>` : ''}
+      ${b.listed ? `<div class="meta">${esc(b.address)}</div>` : '<div class="callout warn" style="margin:8px 0">Not in the directory yet. Update this premises and add its address to list it.</div>'}${bizNote(b) ? `<p class="note">${esc(bizNote(b))}</p>` : ''}
       <div class="btn-row card-foot"><a class="btn" href="#/premises/${b.id}">${icon('edit')}Update status and access</a><a class="btn btn-secondary" href="#/business/${b.id}">See directory page</a></div></article>`).join('')}
       <a class="card action-card" href="#/premises/new" style="border-style:dashed;border-top:4px solid var(--line);align-items:center;justify-content:center;text-align:center">${icon('plus')}<strong>Add another premises</strong><span>List another shop or branch.</span></a></div>`);
   return { title: 'My Premises', html };
 }
 
+const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const MAX_PHOTO_MB = 10;
 function pagePremisesEdit(id) {
   const isNew = !id;
-  const b = isNew ? { id: '', name: '', category: '', area: '', station: '', address: '', status: 'open', note: 'Open as usual.', howToGet: '', parking: '', hours: '', phone: '' } : bizById(id);
-  if (!b || (!isNew && b.owner !== USERS.business.id)) return pageNotFound();
+  const b = isNew ? { id: '', name: '', category: '', area: '', station: '', address: '', status: 'open', note: 'Open as usual.', howToGet: '', parking: '', hours: '', phone: user().phone, photo: '' } : bizById(id);
+  if (!b || (!isNew && !b.mine)) return pageNotFound();
+  // Until an address is added, the saved area and map position are only database defaults
+  const placed = !isNew && b.listed;
   const opts = [['open', 'Open', 'Customers can come in as usual.'], ['limited', 'Limited Access', 'Open, but the way in has changed.'], ['closed', 'Temporarily Closed', 'Not open to customers for now.']];
   const html = head({ crumbs: [['My Premises', '#/premises'], [isNew ? 'Add premises' : 'Update premises']], title: isNew ? 'Add another premises' : `Update ${b.name}`, desc: 'Changes show in the Open for Business directory straight away.' }) +
   body(`<div class="two-col"><form class="form" id="pe-form" novalidate>
-      ${isNew ? `${inputField({ id: 'pe-name', label: 'Business name', required: true })}
-        ${inputField({ id: 'pe-cat', label: 'Type of business', required: true })}
-        ${inputField({ id: 'pe-addr', label: 'Address', required: true })}
-        ${selectField({ id: 'pe-station', label: 'Nearest station', options: STATIONS.map(s => [s.id, s.name]), required: true })}
-        ${inputField({ id: 'pe-hours', label: 'Opening hours' })}` : ''}
+      ${inputField({ id: 'pe-name', label: 'Business name', required: true, value: b.name })}
+      ${inputField({ id: 'pe-cat', label: 'Type of business', required: true, value: b.category })}
+      ${inputField({ id: 'pe-addr', label: 'Address', required: true, value: b.address })}
+      ${selectField({ id: 'pe-station', label: 'Nearest station', options: STATIONS.map(s => [s.id, s.name]), required: true, value: placed ? b.station : '' })}
+      <div class="field"><span class="label">Position on the map</span>
+        <span class="hint">Click the map to place a pin on your shop. Without a pin, we show it at the nearest station.</span>
+        <div class="map-box"><div id="pe-map" class="map map-md" role="region" aria-label="Map: click to mark your shop"></div></div></div>
+      ${inputField({ id: 'pe-hours', label: 'Opening hours', value: b.hours })}
+      ${inputField({ id: 'pe-phone', label: 'Phone number', type: 'tel', value: b.phone })}
       <fieldset><legend>Status</legend><div class="big-options">
         ${opts.map(([k, l, d]) => `<label class="big-option tone-${BIZ_STATUS[k].tone}"><input type="radio" name="pe-status" value="${k}" ${b.status === k ? 'checked' : ''}>${icon(BIZ_STATUS[k].icon)}<span><strong>${l}</strong><span class="muted" style="color:var(--ink)">${d}</span></span></label>`).join('')}
       </div></fieldset>
-      <div class="field"><label for="pe-photo">Shop photo</label><span class="hint">Optional. A clear photo of your shopfront.</span>
-        <input type="file" id="pe-photo" accept="image/*"></div>
+      <div class="field"><label for="pe-photo">Shop photo</label><span class="hint">Optional. A clear photo of your shopfront, up to ${MAX_PHOTO_MB} MB. JPG, PNG, WebP or GIF.</span>
+        <input type="file" id="pe-photo" accept="${PHOTO_TYPES.join(',')}"></div>
       ${textareaField({ id: 'pe-note', label: 'Message to customers', required: true, value: b.note, rows: 3 })}
       ${textareaField({ id: 'pe-route', label: 'Access route: how to get to you', value: b.howToGet, rows: 4 })}
       ${textareaField({ id: 'pe-park', label: 'Parking', value: b.parking, rows: 2 })}
@@ -484,16 +489,29 @@ function pagePremisesEdit(id) {
     </form>
     <aside><h2>Preview</h2><p class="small muted">This is how your card will look in the directory.</p><div id="pe-preview"></div></aside></div>`);
   function after() {
-    let photo = b.photo || '';
+    let photo = b.photo, photoFile = null;
+    let pin = placed ? { lat: b.lat, lng: b.lng } : null;
+    const m = makeMap('pe-map', pin ? { center: [pin.lat, pin.lng], zoom: 16 } : {});
+    drawLine(m);
+    let mk = pin ? L.marker([pin.lat, pin.lng], { icon: pointIcon() }).addTo(m) : null;
+    m.on('click', e => {
+      pin = { lat: e.latlng.lat, lng: e.latlng.lng };
+      if (mk) mk.setLatLng(e.latlng); else mk = L.marker(e.latlng, { icon: pointIcon() }).addTo(m);
+      if (!val('pe-station')) { $('#pe-station').value = nearestStation(pin.lat, pin.lng).id; preview(); }
+    });
     $('#pe-photo').addEventListener('change', e => {
       const f = e.target.files[0];
-      if (f && f.type.startsWith('image/')) { photo = URL.createObjectURL(f); preview(); }
+      if (!f) return;
+      if (!PHOTO_TYPES.includes(f.type) || f.size > MAX_PHOTO_MB * 1024 * 1024) {
+        e.target.value = ''; photoFile = null; photo = b.photo;
+        toast(`Choose a JPG, PNG, WebP or GIF photo up to ${MAX_PHOTO_MB} MB.`);
+      } else { photoFile = f; photo = URL.createObjectURL(f); }
+      preview();
     });
     const read = () => ({ ...b, photo,
-      name: isNew ? (val('pe-name') || 'Your business name') : b.name,
-      category: isNew ? (val('pe-cat') || 'Type of business') : b.category,
-      station: isNew ? (val('pe-station') || 'komtar') : b.station,
-      area: isNew ? (station(val('pe-station') || 'komtar').area) : b.area,
+      name: val('pe-name') || 'Your business name',
+      category: val('pe-cat') || 'Type of business',
+      area: (station(val('pe-station')) || {}).area || 'Area',
       status: ($('input[name=pe-status]:checked') || {}).value || b.status,
       note: val('pe-note') || 'Your message to customers', howToGet: val('pe-route'), parking: val('pe-park') });
     const preview = () => {
@@ -504,28 +522,49 @@ function pagePremisesEdit(id) {
     $('#pe-form').addEventListener('input', preview);
     $('#pe-form').addEventListener('change', preview);
     preview();
-    $('#pe-form').addEventListener('submit', e => {
+    $('#pe-form').addEventListener('submit', async e => {
       e.preventDefault();
       const errs = [];
-      if (isNew) {
-        if (!val('pe-name')) errs.push({ id: 'pe-name', msg: 'Enter the business name.' });
-        if (!val('pe-cat')) errs.push({ id: 'pe-cat', msg: 'Enter the type of business.' });
-        if (!val('pe-addr')) errs.push({ id: 'pe-addr', msg: 'Enter the address.' });
-        if (!val('pe-station')) errs.push({ id: 'pe-station', msg: 'Choose the nearest station.' });
-      }
+      if (val('pe-name').length < 2) errs.push({ id: 'pe-name', msg: 'Enter the business name.' });
+      if (val('pe-cat').length < 2) errs.push({ id: 'pe-cat', msg: 'Enter the type of business.' });
+      if (val('pe-addr').length < 5) errs.push({ id: 'pe-addr', msg: 'Enter the full address.' });
+      if (!val('pe-station')) errs.push({ id: 'pe-station', msg: 'Choose the nearest station.' });
       if (!val('pe-note')) errs.push({ id: 'pe-note', msg: 'Enter a short message for customers.' });
       if (!showErrors(e.currentTarget, errs)) return;
-      const p = read();
-      if (isNew) {
-        const st = station(p.station);
-        const nb = { ...p, id: 'b' + Date.now(), owner: USERS.business.id, address: val('pe-addr'), hours: val('pe-hours') || 'Please call for opening hours',
-          phone: USERS.business.phone, lat: st.lat + (Math.random() - .5) * .004, lng: st.lng + (Math.random() - .5) * .004 };
-        BUSINESSES.push(nb);
-        toast(`${nb.name} has been added to the directory.`);
-      } else {
-        Object.assign(b, { status: p.status, note: p.note, howToGet: p.howToGet, parking: p.parking, photo: p.photo });
-        toast(`${b.name} has been updated. Customers will see the change now.`);
+      const st = station(val('pe-station')), at = pin || st;
+      const btn = $('button[type=submit]', e.currentTarget);
+      btn.disabled = true;
+      let saved, photoError = '';
+      try {
+        const data = await api(isNew ? '/api/businesses' : `/api/businesses/${encodeURIComponent(id)}`, { method: isNew ? 'POST' : 'PUT', body: {
+          name: val('pe-name'),
+          category: val('pe-cat'),
+          address: val('pe-addr'),
+          area: st.area,
+          nearest_station: st.id,
+          latitude: at.lat,
+          longitude: at.lng,
+          operating_status: BIZ_STATUS_TO_API[$('input[name=pe-status]:checked').value],
+          status_message: val('pe-note'),
+          access_route_info: val('pe-route'),
+          parking_info: val('pe-park'),
+          contact_number: val('pe-phone'),
+          opening_hours: val('pe-hours')
+        } });
+        saved = data.business;
+        if (photoFile) {
+          const fd = new FormData();
+          fd.append('file', photoFile);
+          // The details are already saved, so a failed photo must not look like a failed update
+          try { await api(`/api/businesses/${encodeURIComponent(saved.business_id)}/photo`, { method: 'POST', body: fd, isForm: true }); } catch (err) { photoError = err.message; }
+        }
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message);
+        return;
       }
+      await loadBusinesses().catch(() => {});
+      toast(photoError ? `${saved.name} was saved, but the photo was not: ${photoError}` : isNew ? `${saved.name} has been added to the directory.` : `${saved.name} has been updated. Customers will see the change now.`);
       go('#/premises');
     });
   }
@@ -534,14 +573,14 @@ function pagePremisesEdit(id) {
 
 function pageAccess() {
   if (S.role === 'officer') return accessOfficer();
-  const list = ACCESS_REQUESTS.filter(r => r.owner === USERS.business.id).sort((a, b) => b.submitted.localeCompare(a.submitted));
+  const list = ACCESS_REQUESTS;
   const html = head({ crumbs: [['Access Requests']], title: 'Access Requests', desc: 'Ask the project team for delivery windows, temporary signage or a safe walkway to your premises.',
     action: `<a class="btn" href="#/access/new">${icon('plus')}New request</a>` }) +
   body(list.length ? `<div class="stack">${list.map(r => `<article class="card">
-      <div class="section-head" style="margin-bottom:6px"><h2 style="font-size:1.15rem">${esc(r.type)} for ${esc(bizById(r.biz).name)}</h2>${badge(REQ_STATUS[r.status])}</div>
-      <p class="small muted" style="margin:0 0 8px">${esc(r.id)} &middot; for ${esc(fmtDate(r.date))}, ${esc(r.time)} &middot; sent ${esc(fmtDate(r.submitted))}</p>
+      <div class="section-head" style="margin-bottom:6px"><h2 style="font-size:1.15rem">${esc(r.type)} for ${esc(r.bizName)}</h2>${badge(REQ_STATUS[r.status])}</div>
+      <p class="small muted" style="margin:0 0 8px">${esc(r.ref)} &middot; for ${esc(fmtDate(r.date))}, ${esc(r.time)} &middot; sent ${esc(fmtDate(r.submitted))}</p>
       <p style="margin:0">${esc(r.details)}</p>
-      ${r.remarks ? `<div class="callout ${r.status === 'approved' ? 'success' : 'danger'}" style="margin:12px 0 0"><strong>Reply from the project office</strong><p style="margin:4px 0 0">${esc(r.remarks)}</p></div>` : '<p class="muted small" style="margin:8px 0 0">Waiting for review. We usually reply within 2 working days.</p>'}
+      ${r.status !== 'pending' ? `<div class="callout ${r.status === 'approved' ? 'success' : 'danger'}" style="margin:12px 0 0"><strong>Reply from the project office</strong><p style="margin:4px 0 0">${esc(r.remarks || 'No remarks.')}</p></div>` : '<p class="muted small" style="margin:8px 0 0">Waiting for review. We usually reply within 2 working days.</p>'}
     </article>`).join('')}</div>` : '<p class="empty">You have not made any requests.</p>');
   return { title: 'Access Requests', html };
 }
@@ -554,31 +593,44 @@ function pageAccessNew() {
       <fieldset><legend>Type of request</legend>
         ${ACCESS_TYPES.map((t, i) => `<label class="choice choice-card"><input type="radio" name="ar-type" ${i === 0 ? 'id="ar-type"' : ''} value="${t}"><span><strong>${t}</strong><br><span class="small muted">${['A time for a lorry or van to load or unload.', 'A sign on the hoarding to guide customers.', 'A protected path for customers to reach you.', 'Anything else you need.'][i]}</span></span></label>`).join('')}
       </fieldset>
-      ${inputField({ id: 'ar-date', label: 'Date needed', type: 'date', required: true, attrs: `min="${DEMO_TODAY}"` })}
+      ${inputField({ id: 'ar-date', label: 'Date needed', type: 'date', required: true, attrs: `min="${penangToday()}"` })}
       <div class="grid g2" style="gap:16px">${inputField({ id: 'ar-from', label: 'From', type: 'time', required: true })}${inputField({ id: 'ar-to', label: 'To', type: 'time', required: true })}</div>
       ${textareaField({ id: 'ar-details', label: 'Details', required: true })}
       <div class="form-actions"><button class="btn" type="submit">Send request</button><a class="btn btn-secondary" href="#/access">Cancel</a></div>
     </form>`);
   function after() {
-    $('#ar-form').addEventListener('submit', e => {
+    $('#ar-form').addEventListener('submit', async e => {
       e.preventDefault();
       const type = ($('input[name=ar-type]:checked') || {}).value, errs = [];
       if (!val('ar-biz')) errs.push({ id: 'ar-biz', msg: 'Choose the premises.' });
       if (!type) errs.push({ id: 'ar-type', msg: 'Choose the type of request.' });
       if (!val('ar-date')) errs.push({ id: 'ar-date', msg: 'Enter the date you need it.' });
-      else if (val('ar-date') < DEMO_TODAY) errs.push({ id: 'ar-date', msg: 'The date must be today or later.' });
+      else if (val('ar-date') < penangToday()) errs.push({ id: 'ar-date', msg: 'The date must be today or later.' });
       if (!val('ar-from')) errs.push({ id: 'ar-from', msg: 'Enter the start time.' });
       if (!val('ar-to')) errs.push({ id: 'ar-to', msg: 'Enter the end time.' });
       else if (val('ar-from') && val('ar-to') <= val('ar-from')) errs.push({ id: 'ar-to', msg: 'The end time must be after the start time.' });
       if (!val('ar-details')) errs.push({ id: 'ar-details', msg: 'Tell us the details of your request.' });
       if (!showErrors(e.currentTarget, errs)) return;
-      const t = v => fmtTime(`2000-01-01T${v}`);
-      const num = Math.max(...ACCESS_REQUESTS.map(r => +r.id.slice(-4))) + 1;
-      const r = { id: `FP-AR-26-${String(num).padStart(4, '0')}`, biz: val('ar-biz'), owner: USERS.business.id, ownerName: USERS.business.name, type, date: val('ar-date'),
-        time: `${t(val('ar-from'))} to ${t(val('ar-to'))}`, details: val('ar-details'), submitted: DEMO_TODAY, status: 'pending', remarks: '' };
-      ACCESS_REQUESTS.unshift(r);
-      notify('officer', `New access request ${r.id} from ${bizById(r.biz).name}.`, `#/access/${r.id}`);
-      toast(`Request ${r.id} sent. We will reply within 2 working days.`);
+      const btn = $('button[type=submit]', e.currentTarget);
+      btn.disabled = true;
+      let ref;
+      try {
+        const data = await api('/api/access-requests', { method: 'POST', body: {
+          business_id: val('ar-biz'),
+          request_type: ACCESS_TYPE_TO_API[type],
+          description: val('ar-details'),
+          preferred_date: val('ar-date'),
+          start_time: val('ar-from'),
+          end_time: val('ar-to')
+        } });
+        ref = data.access_request.reference_no;
+      } catch (err) {
+        btn.disabled = false;
+        toast(err.message);
+        return;
+      }
+      await loadAccessRequests().catch(() => {});
+      toast(`Request ${ref} sent. We will reply within 2 working days.`);
       go('#/access');
     });
   }
@@ -601,7 +653,10 @@ function pageAccountStatus() {
     </div>
     <aside class="panel"><h2>Your registration</h2><dl class="dl"><dt>Name</dt><dd>${esc(u.name || '')}</dd><dt>Email</dt><dd>${esc(u.email || '')}</dd>${u.premisesName ? `<dt>Premises</dt><dd>${esc(u.premisesName)}</dd>` : ''}</dl>
       <hr class="divider"><h3>While you wait</h3><p>You can still use the live map, announcements and the business directory.</p><a class="btn btn-secondary btn-block" href="#/directory">${icon('store')}Business directory</a></aside></div>`);
-  function after() { const b = $('#as-go'); if (b) b.addEventListener('click', async () => { await loadSession(); go('#/premises'); }); }
+  function after() { const b = $('#as-go'); if (b) b.addEventListener('click', async () => {
+    try { await loadSession(); await loadAllData(); } catch (err) { toast(err.message); }
+    go('#/premises');
+  }); }
   return { title: 'Account Status', html, after };
 }
 
@@ -837,7 +892,7 @@ function accessOfficer() {
   const html = head({ crumbs: [['Access Requests']], title: 'Access Requests', desc: 'Requests from business owners. Pending requests are shown first.' }) +
   body(`<div class="table-wrap"><table class="table"><caption class="sr-only">Access requests</caption>
     <thead><tr><th>Request</th><th>Business</th><th>Type</th><th>Needed on</th><th>Sent</th><th>Status</th><th>Action</th></tr></thead>
-    <tbody>${list.map(r => `<tr><td>${esc(r.id)}</td><td>${esc(bizById(r.biz).name)}<br><span class="small muted">${esc(r.ownerName)}</span></td><td>${esc(r.type)}</td>
+    <tbody>${list.map(r => `<tr><td>${esc(r.ref)}</td><td>${esc(r.bizName)}<br><span class="small muted">${esc(r.ownerName)}</span></td><td>${esc(r.type)}</td>
       <td>${esc(fmtDate(r.date))}<br><span class="small muted">${esc(r.time)}</span></td><td>${esc(fmtDate(r.submitted))}</td><td>${badge(REQ_STATUS[r.status])}</td>
       <td><a class="btn ${r.status === 'pending' ? '' : 'btn-secondary'} btn-sm" href="#/access/${r.id}">${r.status === 'pending' ? 'Review' : 'View'}</a></td></tr>`).join('')}</tbody></table></div>`);
   return { title: 'Access Requests', html };
@@ -846,12 +901,11 @@ function accessOfficer() {
 function pageAccessReview(id) {
   const r = ACCESS_REQUESTS.find(x => x.id === id);
   if (!r) return pageNotFound();
-  const b = bizById(r.biz);
-  const html = head({ crumbs: [['Access Requests', '#/access'], [r.id]], title: `Review request ${r.id}`, desc: `${r.type} for ${b.name}.`, keep: true }) +
+  const html = head({ crumbs: [['Access Requests', '#/access'], [r.ref]], title: `Review request ${r.ref}`, desc: `${r.type} for ${r.bizName}.`, keep: true }) +
   body(`<div class="two-col"><div>
       <div style="margin-bottom:16px">${badge(REQ_STATUS[r.status])}</div>
       <dl class="dl panel" style="margin-bottom:24px">
-        <dt>Business</dt><dd><a href="#/business/${b.id}">${esc(b.name)}</a><br><span class="small">${esc(b.address)}</span></dd>
+        <dt>Business</dt><dd>${bizById(r.biz) ? `<a href="#/business/${r.biz}">${esc(r.bizName)}</a>` : esc(r.bizName)}<br><span class="small">${esc(r.bizAddress)}</span></dd>
         <dt>Owner</dt><dd>${esc(r.ownerName)}</dd><dt>Type</dt><dd>${esc(r.type)}</dd>
         <dt>Needed on</dt><dd>${esc(fmtDate(r.date, true))}, ${esc(r.time)}</dd><dt>Sent</dt><dd>${esc(fmtDate(r.submitted))}</dd>
         <dt>Details</dt><dd>${esc(r.details)}</dd></dl>
@@ -860,22 +914,30 @@ function pageAccessReview(id) {
         <div class="form-actions"><button class="btn btn-success" type="submit" value="approved">${icon('check')}Approve</button><button class="btn btn-danger" type="submit" value="rejected">${icon('stop')}Reject</button><a class="btn btn-secondary" href="#/access">Back to the list</a></div></form>`
       : `<div class="callout ${r.status === 'approved' ? 'success' : 'danger'}"><strong>Remarks sent</strong><p style="margin:4px 0 0">${esc(r.remarks || 'No remarks.')}</p></div><a class="btn btn-secondary" href="#/access">${icon('back')}Back to the list</a>`}
     </div><aside class="panel"><h2>Works near this premises</h2>
-      <ul class="task-list" style="background:#fff">${activeNotices().filter(n => n.area === b.area).map(n => `<li><span class="grow"><a href="#/notice/${n.id}">${esc(n.title)}</a><br><span class="small muted">${esc(n.hours)}</span></span></li>`).join('') || '<li>No active notices.</li>'}</ul></aside></div>`);
+      <ul class="task-list" style="background:#fff">${activeNotices().filter(n => n.area === r.area).map(n => `<li><span class="grow"><a href="#/notice/${n.id}">${esc(n.title)}</a><br><span class="small muted">${esc(n.hours)}</span></span></li>`).join('') || '<li>No active notices.</li>'}</ul></aside></div>`);
   function after() {
     const f = $('#rv-form');
     if (!f) return;
-    f.addEventListener('submit', e => {
+    f.addEventListener('submit', async e => {
       e.preventDefault();
       const decision = e.submitter ? e.submitter.value : 'approved';
       const remarks = val('rv-remarks');
       if (!showErrors(f, decision === 'rejected' && !remarks ? [{ id: 'rv-remarks', msg: 'Enter remarks to reject. The business owner needs to know why.' }] : [])) return;
-      r.status = decision; r.remarks = remarks || 'Approved. Please call the site office 30 minutes before you arrive.';
-      if (r.owner === USERS.business.id) notify('business', `Access request ${r.id} was ${decision}.`, '#/access');
-      toast(`Request ${r.id} ${decision}. The business owner has been told.`);
+      const buttons = $$('button', f);
+      buttons.forEach(b => { b.disabled = true; });
+      try {
+        await api(`/api/access-requests/${encodeURIComponent(r.id)}/review`, { method: 'PATCH', body: { status: decision.toUpperCase(), officer_remarks: remarks } });
+      } catch (err) {
+        buttons.forEach(b => { b.disabled = false; });
+        toast(err.message);
+        return;
+      }
+      await loadAccessRequests().catch(() => {});
+      toast(`Request ${r.ref} ${decision}. The business owner has been told.`);
       go('#/access');
     });
   }
-  return { title: `Review ${r.id}`, html, after };
+  return { title: `Review ${r.ref}`, html, after };
 }
 
 /* ---------- Authority admin ---------- */
@@ -956,7 +1018,7 @@ function pageBusinessSummary() {
   const rows = AREAS.map(a => {
     const bs = BUSINESSES.filter(b => b.area === a.id);
     const c = s => bs.filter(b => b.status === s).length;
-    return { a, open: c('open'), limited: c('limited'), closed: c('closed'), total: bs.length, pending: ACCESS_REQUESTS.filter(r => r.status === 'pending' && bs.some(b => b.id === r.biz)).length };
+    return { a, open: c('open'), limited: c('limited'), closed: c('closed'), total: bs.length, pending: ACCESS_REQUESTS.filter(r => r.status === 'pending' && r.area === a.id).length };
   });
   const sum = k => rows.reduce((x, r) => x + r[k], 0);
   const html = head({ crumbs: [['Business Impact Summary']], title: 'Business Impact Summary', desc: 'How the works affect businesses in each area.' }) +
