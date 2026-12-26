@@ -10,7 +10,7 @@ from app.config import settings
 from app.database import get_supabase
 from app.routers.auth import notify_officers, send_notification
 from app.schemas.feedback import FeedbackIn, FeedbackStatusIn, RemarkIn, ResponseIn
-from app.security import clean_text, get_current_user, require_role, required_text
+from app.security import get_current_user, require_role
 
 router = APIRouter(prefix="/api/feedback", tags=["Module 3: Feedback"])
 
@@ -113,20 +113,18 @@ def submit_feedback(
         raise HTTPException(400, "The date and time cannot be in the future.")
     if (data.latitude is None) != (data.longitude is None):
         raise HTTPException(400, "Provide both latitude and longitude, or neither.")
-    description = required_text(data.description, 10, "Describe the problem in at least 10 characters.")
-    location = required_text(data.location_description, 2, "Enter the location.")
 
     sb = get_supabase()
     row = sb.table("feedback").insert({
         "reference_no": _new_reference_no(sb),
         "user_id": user["user_id"],
         "category": data.category,
-        "area": clean_text(data.area).lower(),
-        "nearest_station": clean_text(data.nearest_station).lower(),
-        "location_description": location,
+        "area": data.area,
+        "nearest_station": data.nearest_station,
+        "location_description": data.location_description,
         "latitude": data.latitude,
         "longitude": data.longitude,
-        "description": description,
+        "description": data.description,
         "incident_time": data.incident_time.isoformat(),
     }).execute().data[0]
     category = data.category.replace("_", " ").capitalize()
@@ -191,13 +189,12 @@ def add_response(
     officer: dict = Depends(require_role("PROJECT_OFFICER")),
 ):
     """Reply to the reporter. The first reply also moves a new report to UNDER_REVIEW."""
-    message = required_text(data.message, 1, "Type a reply before sending.")
     sb = get_supabase()
     feedback = _get_feedback(sb, feedback_id)
     row = sb.table("feedback_responses").insert({
         "feedback_id": str(feedback_id),
         "user_id": officer["user_id"],
-        "message": message,
+        "message": data.message,
     }).execute().data[0]
     if feedback["status"] == "RECEIVED":
         sb.table("feedback").update({"status": "UNDER_REVIEW"}).eq("feedback_id", str(feedback_id)).execute()
@@ -212,12 +209,11 @@ def add_remark(
     officer: dict = Depends(require_role("PROJECT_OFFICER")),
 ):
     """Add a staff-only remark. The reporter is not told and cannot see it."""
-    content = required_text(data.content, 1, "Type a remark before adding it.")
     sb = get_supabase()
     _get_feedback(sb, feedback_id)
     row = sb.table("internal_remarks").insert({
         "feedback_id": str(feedback_id),
         "user_id": officer["user_id"],
-        "content": content,
+        "content": data.content,
     }).execute().data[0]
     return {"message": "Internal remark added.", "remark": row}
