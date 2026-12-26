@@ -30,6 +30,14 @@ def clean_text(text: str | None) -> str:
     return re.sub(r"<[^>]+>", "", text).strip()
 
 
+def required_text(text: str, min_length: int, message: str) -> str:
+    """Clean the text, then check its length, because removing HTML tags can leave it empty."""
+    cleaned = clean_text(text)
+    if len(cleaned) < min_length:
+        raise HTTPException(400, message)
+    return cleaned
+
+
 # 3. Server-side session cookies (HttpOnly + Secure in production)
 def _cookie_opts() -> dict:
     """ 
