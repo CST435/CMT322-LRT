@@ -1,7 +1,6 @@
-/* FuturePenang prototype: all sample data lives in this file.
-   Nothing here is real. Changes made in the demo are kept in memory until the page is reloaded. */
+/* FuturePenang: fixed lists and sample content used by the pages.
+   Lists marked "Filled from the API" start empty and are loaded by api.js. */
 
-const DEMO_TODAY = '2026-11-06';
 const HOTLINE = '1-800-00-0000';
 const OFFICE_HOURS = 'Monday to Friday, 8:30 am to 5:30 pm';
 const OFFICE_ADDRESS = 'Level 12, Menara FuturePenang, Jalan Penang, 10000 George Town';
@@ -191,142 +190,17 @@ const ANNOUNCEMENTS = [
   }
 ];
 
-const BUSINESSES = [
-  {
-    id: 'b01', photo: 'images/premises/b01.jpg', owner: 'u-biz', name: 'Kedai Kopi Jelutong', category: 'Coffee shop', area: 'jelutong', station: 'jelutong',
-    address: '112 Jalan Jelutong, 11600 Jelutong, Pulau Pinang', lat: 5.3912, lng: 100.3162, status: 'limited',
-    hours: 'Every day, 6:30 am to 3:00 pm', phone: '04-000 2112',
-    note: 'Open as usual. The front walkway is closed, so please use the side entrance.',
-    howToGet: 'Use the covered temporary walkway on the opposite side of Jalan Jelutong, cross at the zebra crossing beside the market and enter from the side lane.',
-    parking: 'Street parking on Jalan Perak, about 2 minutes on foot.'
-  },
-  {
-    id: 'b02', photo: 'images/premises/b02.jpg', owner: 'u-biz', name: 'Faizal Hardware & Trading', category: 'Hardware shop', area: 'gelugor', station: 'gelugor',
-    address: '27 Jalan Sultan Azlan Shah, 11700 Gelugor, Pulau Pinang', lat: 5.3628, lng: 100.3095, status: 'open',
-    hours: 'Monday to Saturday, 9:00 am to 6:30 pm', phone: '04-000 2027',
-    note: 'Open as usual. Deliveries may be slower during piling hours.',
-    howToGet: 'Enter from Jalan Sultan Azlan Shah. The shop is two doors after the works site entrance.',
-    parking: 'Own parking in front of the shop (4 bays).'
-  },
-  {
-    id: 'b03', photo: 'images/premises/b03.jpg', owner: 'u-other1', name: 'Restoran Nasi Kandar Magazine', category: 'Restaurant', area: 'georgetown', station: 'komtar',
-    address: '45 Jalan Magazine, 10300 George Town, Pulau Pinang', lat: 5.4120, lng: 100.3305, status: 'limited',
-    hours: 'Every day, 7:00 am to 11:00 pm', phone: '04-000 2045',
-    note: 'Jalan Magazine is closed at night. Walk in from Jalan Penang after 10:00 pm.',
-    howToGet: 'From Komtar, use the covered walkway along Jalan Magazine. At night, walk in from Jalan Penang.',
-    parking: 'Komtar car park, about 5 minutes on foot.'
-  },
-  {
-    id: 'b04', photo: 'images/premises/b04.jpg', owner: 'u-other2', name: 'Komtar Optometry Centre', category: 'Optician', area: 'georgetown', station: 'komtar',
-    address: 'Lot 2-18, Komtar, Jalan Penang, 10000 George Town, Pulau Pinang', lat: 5.4152, lng: 100.3290, status: 'open',
-    hours: 'Monday to Saturday, 10:00 am to 8:00 pm', phone: '04-000 2218',
-    note: 'Open as usual.', howToGet: 'Inside Komtar, level 2. Enter from Jalan Penang.', parking: 'Komtar car park.'
-  },
-  {
-    id: 'b05', photo: 'images/premises/b05.jpg', owner: 'u-other3', name: 'Gelugor Fresh Mart', category: 'Grocery', area: 'gelugor', station: 'gelugor',
-    address: '8 Lorong Sultan Azlan Shah, 11700 Gelugor, Pulau Pinang', lat: 5.3605, lng: 100.3060, status: 'closed',
-    hours: 'Closed until 20 November 2026', phone: '04-000 2008',
-    note: 'Temporarily closed while the shop front is rebuilt after drain works. Reopening 20 November 2026.',
-    howToGet: 'Not open to the public at the moment.', parking: 'Not available during the closure.'
-  },
-  {
-    id: 'b06', photo: 'images/premises/b06.jpg', owner: 'u-other4', name: 'Klinik Keluarga Sungai Nibong', category: 'Clinic', area: 'sgnibong', station: 'sgnibong',
-    address: '3 Jalan Sungai Nibong, 11900 Bayan Lepas, Pulau Pinang', lat: 5.3460, lng: 100.3055, status: 'open',
-    hours: 'Every day, 8:00 am to 10:00 pm', phone: '04-000 2003',
-    note: 'Open as usual. Wheelchair access from the front.', howToGet: 'Next to the Sungai Nibong bus terminal.', parking: 'Clinic parking at the back (6 bays).'
-  },
-  {
-    id: 'b07', photo: 'images/premises/b07.jpg', owner: 'u-other5', name: 'Bayan Baru Laundry Services', category: 'Laundry', area: 'bayanlepas', station: 'bayanlepas',
-    address: '61 Jalan Mahsuri, 11950 Bayan Lepas, Pulau Pinang', lat: 5.3292, lng: 100.2880, status: 'limited',
-    hours: 'Every day, 8:00 am to 9:00 pm', phone: '04-000 2061',
-    note: 'Eastbound Jalan Mahsuri is closed at night. Collection is still available until 9:00 pm.',
-    howToGet: 'Come from the westbound side of Jalan Mahsuri after 9:00 pm.', parking: 'Shared parking in front of the shop row.'
-  },
-  {
-    id: 'b08', photo: 'images/premises/b08.jpg', owner: 'u-other6', name: 'Mahsuri Printing Services', category: 'Printing', area: 'bayanlepas', station: 'bayanlepas',
-    address: '74 Jalan Mahsuri, 11950 Bayan Lepas, Pulau Pinang', lat: 5.3278, lng: 100.2925, status: 'open',
-    hours: 'Monday to Friday, 9:00 am to 6:00 pm', phone: '04-000 2074',
-    note: 'Open as usual.', howToGet: 'On Jalan Mahsuri, opposite the bank.', parking: 'Shared parking in front of the shop row.'
-  },
-  {
-    id: 'b09', photo: 'images/premises/b09.jpg', owner: 'u-other7', name: 'Lepas Auto Service', category: 'Car workshop', area: 'bayanlepas', station: 'airport',
-    address: '19 Jalan Lapangan Terbang, 11900 Bayan Lepas, Pulau Pinang', lat: 5.3005, lng: 100.2812, status: 'closed',
-    hours: 'Closed 12 to 19 November 2026', phone: '04-000 2019',
-    note: 'Temporarily closed during the lane closure. Bookings move to the following week.',
-    howToGet: 'Not open to the public during the lane closure.', parking: 'Not available during the closure.'
-  },
-  {
-    id: 'b10', photo: 'images/premises/b10.jpg', owner: 'u-other8', name: 'Roti Jelutong Bakery', category: 'Bakery', area: 'jelutong', station: 'jelutong',
-    address: '201 Jalan Jelutong, 11600 Jelutong, Pulau Pinang', lat: 5.3880, lng: 100.3140, status: 'open',
-    hours: 'Every day, 6:00 am to 6:00 pm', phone: '04-000 2201',
-    note: 'Open as usual.', howToGet: 'On Jalan Jelutong, south of the market.', parking: 'Street parking.'
-  },
-  {
-    id: 'b11', photo: 'images/premises/b11.jpg', owner: 'u-other9', name: 'Batu Maung Seafood Corner', category: 'Restaurant', area: 'silicon', station: 'silicon',
-    address: '5 Jalan Batu Maung, 11960 Batu Maung, Pulau Pinang', lat: 5.2850, lng: 100.2950, status: 'open',
-    hours: 'Tuesday to Sunday, 11:00 am to 10:00 pm', phone: '04-000 2005',
-    note: 'Open as usual.', howToGet: 'Along the Batu Maung coastal road, next to the jetty.', parking: 'Own parking (10 bays).'
-  }
-];
+/* Filled from the API by api.js. */
+const BUSINESSES = [];
+const ACCESS_REQUESTS = [];
+const PENDING_ACCOUNTS = [];
+const CONCERNS = [];
 
 const CONCERN_TYPES = ['Noise', 'Dust', 'Blocked access', 'Traffic congestion', 'Damaged road', 'Unsafe walkway', 'Other'];
 
-/* Concern reports: filled from the API by loadConcerns() in api.js. */
-const CONCERNS = [];
-
 const ACCESS_TYPES = ['Delivery window', 'Temporary signage', 'Safe walkway', 'Other'];
 
-const ACCESS_REQUESTS = [
-  { id: 'FP-AR-26-0051', biz: 'b01', owner: 'u-biz', ownerName: 'Ahmad Faizal bin Rahman', type: 'Temporary signage', date: '2026-11-10', time: '9:00 am to 12:00 pm',
-    details: 'Please allow a sign on the hoarding showing customers that we are open and where the side entrance is.', submitted: '2026-11-04', status: 'pending', remarks: '' },
-  { id: 'FP-AR-26-0044', biz: 'b02', owner: 'u-biz', ownerName: 'Ahmad Faizal bin Rahman', type: 'Delivery window', date: '2026-11-03', time: '7:00 am to 8:00 am',
-    details: 'Weekly cement delivery by 3-tonne lorry. Need the site entrance kept clear for 20 minutes.', submitted: '2026-10-28', status: 'approved',
-    remarks: 'Approved. The flagman will hold works traffic from 7:00 am to 7:30 am every Tuesday. Please call the site office 30 minutes before.' },
-  { id: 'FP-AR-26-0039', biz: 'b01', owner: 'u-biz', ownerName: 'Ahmad Faizal bin Rahman', type: 'Safe walkway', date: '2026-10-24', time: 'All day',
-    details: 'Request a walkway directly to our front door.', submitted: '2026-10-20', status: 'rejected',
-    remarks: 'We cannot open a walkway at the front while the pipe works continue. Signage to the side entrance can be provided instead - please submit a signage request.' },
-  { id: 'FP-AR-26-0049', biz: 'b03', owner: 'u-other1', ownerName: 'Mohamed Ismail bin Kader', type: 'Delivery window', date: '2026-11-08', time: '10:30 pm to 11:00 pm',
-    details: 'Night stock delivery while Jalan Magazine is closed. Need one van to enter.', submitted: '2026-11-02', status: 'pending', remarks: '' },
-  { id: 'FP-AR-26-0052', biz: 'b07', owner: 'u-other5', ownerName: 'Wong Siew Lan', type: 'Temporary signage', date: '2026-11-11', time: 'All day',
-    details: 'Sign at the diversion to show customers how to reach the shop row.', submitted: '2026-11-05', status: 'pending', remarks: '' },
-  { id: 'FP-AR-26-0041', biz: 'b10', owner: 'u-other8', ownerName: 'Ooi Chee Keong', type: 'Other', date: '2026-10-29', time: '5:00 am to 6:00 am',
-    details: 'Early morning flour delivery needs the loading bay for one hour.', submitted: '2026-10-25', status: 'approved',
-    remarks: 'Approved for 5:00 am to 6:00 am. Use the loading bay on the market side only.' }
-];
-
 const STAFF_IDS = ['PO-0412', 'PO-0417', 'PO-0398', 'PO-0420'];
-
-const PENDING_ACCOUNTS = [
-  { id: 'pa1', name: 'Lim Kok Wai', email: 'kokwai.lim@example.com', role: 'business', premisesName: 'Lim Brothers Motor Workshop', area: 'gelugor', submitted: '2026-11-03', status: 'pending' },
-  { id: 'pa2', name: 'Siti Aminah binti Yusof', email: 'siti.aminah@example.com', role: 'business', premisesName: 'Aminah Tailoring', area: 'jelutong', submitted: '2026-11-04', status: 'pending' },
-  { id: 'pa3', name: 'Daniel Teoh Wei Jie', email: 'daniel.teoh@futurepenang.example', role: 'officer', officerId: 'PO-0417', submitted: '2026-11-02', status: 'pending' },
-  { id: 'pa4', name: 'Kavitha a/p Ramasamy', email: 'kavitha.r@example.com', role: 'officer', officerId: 'PO-0533', submitted: '2026-11-05', status: 'pending' }
-];
-
-const NOTIFICATIONS = {
-  community: [
-    { id: 'n1', date: '2026-11-06', text: 'New road closure near Komtar: Jalan Magazine closed at night.', href: '#/notice/an-0141', read: false },
-    { id: 'n2', date: '2026-11-05', text: 'Your report FP-CR-26-0310 has a new reply.', href: '#/tickets', read: false },
-    { id: 'n3', date: '2026-11-01', text: 'Piling works at Gelugor station start today (one of your areas).', href: '#/notice/an-0142', read: true }
-  ],
-  business: [
-    { id: 'n4', date: '2026-11-04', text: 'Your access request FP-AR-26-0051 was received and is waiting for review.', href: '#/access', read: false },
-    { id: 'n5', date: '2026-10-29', text: 'Access request FP-AR-26-0044 was approved.', href: '#/access', read: false },
-    { id: 'n6', date: '2026-10-26', text: 'Walkway change on Jalan Jelutong near your premises.', href: '#/notice/an-0139', read: true }
-  ],
-  businessPending: [
-    { id: 'n7', date: '2026-11-03', text: 'We have received your registration. Approval usually takes 2 to 3 working days.', href: '#/account-status', read: false }
-  ],
-  officer: [
-    { id: 'n8', date: '2026-11-05', text: 'New access request FP-AR-26-0052 from Bayan Baru Laundry Services.', href: '#/access/FP-AR-26-0052', read: false },
-    { id: 'n9', date: '2026-11-04', text: '3 or more Dust reports in Gelugor - marked High priority.', href: '#/concerns', read: false },
-    { id: 'n10', date: '2026-11-03', text: 'New concern report FP-CR-26-0316 (Dust, Gelugor).', href: '#/concerns', read: true }
-  ],
-  admin: [
-    { id: 'n11', date: '2026-11-05', text: '4 accounts are waiting for approval.', href: '#/approvals', read: false },
-    { id: 'n12', date: '2026-11-01', text: '2 announcements have ended and are marked Outdated.', href: '#/moderate', read: false }
-  ]
-};
 
 const FAQS = [
   { q: 'What is FuturePenang?', a: 'FuturePenang shows construction updates for the Mutiara Line: road closures, detours, walkway changes and work schedules, and which businesses are open nearby.' },
@@ -353,8 +227,7 @@ const REGISTERED_USERS = [
   { id: 'u-r7', name: 'Lee Wei Ming', email: 'weiming.lee@example.com', role: 'community', joined: '2026-09-28', status: 'deactivated', reason: 'Repeated abusive reports.' }
 ];
 
-/* Who reported each concern (shown to project officers). */
-/* Photo credits for the business photos (all from Wikimedia Commons, free licences). */
+/* Photo credits for images/premises/<key>.jpg (all from Wikimedia Commons, free licences). */
 const PHOTO_CREDITS = {
   "b01": {
     "author": "Marufish from Alor Setar, Malaysia",
