@@ -455,7 +455,7 @@ function attachMapTools(m, root) {
   function addPin(lat, lng, label) {
     const entry = { lat, lng, label };
     const mk = L.marker([lat, lng], { icon: pinIcon }).addTo(m)
-      .bindTooltip(label, { permanent: true, direction: 'top', className: 'closure-label' });
+      .bindTooltip(esc(label), { permanent: true, direction: 'top', className: 'closure-label' });
     const box = document.createElement('div');
     box.innerHTML = `<strong>${esc(label)}</strong><br><span class="small muted">Marked by a project officer.</span><br>`;
     const del = document.createElement('button');
