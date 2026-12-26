@@ -15,6 +15,8 @@ from app.security import clean_text, get_optional_user, require_role
 router = APIRouter(prefix="/api/announcements", tags=["Module 2: Announcements"])
 
 MAX_FILE_BYTES = 10 * 1024 * 1024  # 10 MB
+# SVG is not allowed because an SVG file can contain scripts
+FILE_TYPES = ("application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif")
 
 
 # ---------- Simple helpers ----------
@@ -24,23 +26,23 @@ def _sync_outdated(sb) -> None:
     ).execute()
 
 
-def _clean_data(data: AnnouncementIn) -> dict:
+def _row_data(data: AnnouncementIn) -> dict:
     if data.end_date < data.start_date:
         raise HTTPException(400, "End date must be on or after start date.")
     return {
-        "title": clean_text(data.title),
+        "title": data.title,
         "type": data.type,
-        "area": clean_text(data.area).lower(),
-        "nearest_station": clean_text(data.nearest_station).lower(),
-        "location": clean_text(data.location),
+        "area": data.area,
+        "nearest_station": data.nearest_station,
+        "location": data.location,
         "latitude": data.latitude,
         "longitude": data.longitude,
         "start_date": data.start_date.isoformat(),
         "end_date": data.end_date.isoformat(),
-        "working_hours": clean_text(data.working_hours),
-        "summary": clean_text(data.summary),
-        "description": clean_text(data.description),
-        "alternative_route": clean_text(data.alternative_route),
+        "working_hours": data.working_hours,
+        "summary": data.summary,
+        "description": data.description,
+        "alternative_route": data.alternative_route,
         "status": data.status,
     }
 
@@ -160,7 +162,7 @@ def create_announcement(
         dict: The created announcement and a success message.
     """
     sb = get_supabase()
-    row_data = _clean_data(data)
+    row_data = _row_data(data)
     row_data["notice_no"] = f"FP/AN/{date.today().year}/{secrets.randbelow(9000) + 1000}"
     row_data["created_by"] = officer["user_id"]
     if row_data["status"] == "PUBLISHED" and data.end_date < date.today():
@@ -196,7 +198,7 @@ def update_announcement(
     if not existing.data:
         raise HTTPException(404, "Announcement not found.")
 
-    updates = _clean_data(data)
+    updates = _row_data(data)
     updates["updated_at"] = datetime.now(timezone.utc).isoformat()
     updated = sb.table("announcements").update(updates).eq("announcement_id", announcement_id).execute().data[0]
 
@@ -261,8 +263,8 @@ def upload_attachment(
         raise HTTPException(404, "Announcement not found.")
 
     content_type = file.content_type or ""
-    if content_type != "application/pdf" and not content_type.startswith("image/"):
-        raise HTTPException(400, "Only PDF and image files are allowed.")
+    if content_type not in FILE_TYPES:
+        raise HTTPException(400, "Only PDF, JPG, PNG, WebP and GIF files are allowed.")
 
     content = file.file.read()
     if len(content) == 0 or len(content) > MAX_FILE_BYTES:
