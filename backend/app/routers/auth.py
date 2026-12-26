@@ -16,7 +16,9 @@ from app.schemas.auth import (
     ResetPasswordIn,
 )
 from app.security import (
+    COOKIE_NAME,
     RESET_TOKENS,
+    SESSIONS,
     clean_text,
     create_session,
     delete_session,
@@ -97,10 +99,10 @@ def register(data: RegisterIn, response: Response):
         sb.table("businesses").insert({"owner_id": user["user_id"], "name": premises, "contact_number": phone}).execute()
         send_notification(user["user_id"], "Registration received. Waiting for admin approval.", "#/account-status")
 
+    result = {"message": "Registration successful." if status == "APPROVED" else "Submitted for admin approval.", "user": public_user(user)}
     if data.role in ("COMMUNITY_USER", "BUSINESS_OWNER"):
-        create_session(user["user_id"], response)
-
-    return {"message": "Registration successful." if status == "APPROVED" else "Submitted for admin approval.", "user": public_user(user)}
+        result["csrf_token"] = create_session(user["user_id"], response)
+    return result
 
 
 @router.post("/auth/login")
@@ -115,8 +117,8 @@ def login(data: LoginIn, response: Response):
     if user["role"] == "PROJECT_OFFICER" and user["account_status"] == "PENDING":
         raise HTTPException(403, "Your Project Officer account is waiting for approval.")
 
-    create_session(user["user_id"], response)
-    return {"message": "Logged in.", "user": public_user(user)}
+    csrf_token = create_session(user["user_id"], response)
+    return {"message": "Logged in.", "user": public_user(user), "csrf_token": csrf_token}
 
 
 @router.post("/auth/logout")
@@ -126,8 +128,10 @@ def logout(request: Request, response: Response):
 
 
 @router.get("/auth/me")
-def get_me(user: dict = Depends(get_current_user)):
-    return {"user": public_user(user)}
+def get_me(request: Request, user: dict = Depends(get_current_user)):
+    """Return the user and the CSRF token, which the page loses when it is refreshed."""
+    session = SESSIONS.get(request.cookies.get(COOKIE_NAME, ""), {})
+    return {"user": public_user(user), "csrf_token": session.get("csrf", "")}
 
 
 @router.post("/auth/forgot-password")
