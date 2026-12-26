@@ -1,7 +1,9 @@
 """Pydantic request schemas for Module 3 (Concern & Feedback Management)."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import AwareDatetime, BaseModel, Field
+
+from app.security import safe_text
 
 
 class FeedbackIn(BaseModel):
@@ -14,12 +16,12 @@ class FeedbackIn(BaseModel):
         "UNSAFE_WALKWAY",
         "OTHER",
     ]
-    area: str = Field(..., min_length=2, max_length=50)
-    nearest_station: str = Field(..., min_length=2, max_length=50)
-    location_description: str = Field(..., min_length=2, max_length=250)
+    area: Annotated[str, safe_text(min_length=2, max_length=50, message="Choose an area.")]
+    nearest_station: Annotated[str, safe_text(min_length=2, max_length=50, message="Choose a station.")]
+    location_description: Annotated[str, safe_text(min_length=2, max_length=250, message="Enter the location.")]
     latitude: float | None = Field(None, ge=-90, le=90)
     longitude: float | None = Field(None, ge=-180, le=180)
-    description: str = Field(..., min_length=10, max_length=2000)
+    description: Annotated[str, safe_text(min_length=10, max_length=2000, message="Describe the problem in at least 10 characters.")]
     incident_time: AwareDatetime  # must include a timezone, e.g. 2026-12-26T09:00:00+08:00
 
 
@@ -29,8 +31,8 @@ class FeedbackStatusIn(BaseModel):
 
 
 class ResponseIn(BaseModel):
-    message: str = Field(..., min_length=1, max_length=2000)
+    message: Annotated[str, safe_text(min_length=1, max_length=2000, message="Type a reply before sending.")]
 
 
 class RemarkIn(BaseModel):
-    content: str = Field(..., min_length=1, max_length=2000)
+    content: Annotated[str, safe_text(min_length=1, max_length=2000, message="Type a remark before adding it.")]
