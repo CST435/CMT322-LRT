@@ -50,6 +50,18 @@ def send_notification(
     }).execute()
 
 
+def notify_officers(description: str, link: str) -> None:
+    """Send the same notification to every approved project officer."""
+    sb = get_supabase()
+    officers = sb.table("users").select("user_id").eq("role", "PROJECT_OFFICER").eq("account_status", "APPROVED").execute().data or []
+    rows = [
+        {"user_id": o["user_id"], "noti_description": description, "link": link, "is_read": False}
+        for o in officers
+    ]
+    if rows:
+        sb.table("notifications").insert(rows).execute()
+
+
 # ---------- Auth & Session Management ----------
 @router.post("/auth/register", status_code=201)
 def register(data: RegisterIn, response: Response):
