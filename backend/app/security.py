@@ -1,4 +1,4 @@
-"""Basic security helpers: bcrypt hashing, XSS cleaning, HttpOnly sessions, and RBAC."""
+"""Basic security helpers: bcrypt hashing, input sanitization, HttpOnly sessions, CSRF check, and RBAC."""
 
 import re
 import secrets
@@ -6,6 +6,7 @@ import time
 
 import bcrypt
 from fastapi import Depends, HTTPException, Request, Response
+from pydantic import AfterValidator
 
 from app.config import settings
 from app.database import get_supabase
@@ -24,18 +25,30 @@ def verify_password(password: str, hashed: str) -> bool:
     return bcrypt.checkpw(password.encode(), hashed.encode())
 
 
-# 2. Input sanitization (XSS defense)
-def clean_text(text: str | None) -> str:
-    text = re.sub(r"<(script|style)[^>]*>.*?</\1>", "", text or "", flags=re.I | re.S)
-    return re.sub(r"<[^>]+>", "", text).strip()
+# 2. Input sanitization (XSS defense). Schemas use it like this:
+#    name: Annotated[str, safe_text(min_length=2, max_length=120, message="Enter your name.")]
+SCRIPT = re.compile(r"<script.*?</script>", re.I | re.S)  # script and everything inside
+HTML_TAG = re.compile(r"<+/?[a-z!][^>]*>?", re.I)  # any HTML tag, even if the last ">" is missing
 
 
-def required_text(text: str, min_length: int, message: str) -> str:
-    """Clean the text, then check its length, because removing HTML tags can leave it empty."""
-    cleaned = clean_text(text)
-    if len(cleaned) < min_length:
-        raise HTTPException(400, message)
-    return cleaned
+def clean_text(text: str) -> str:
+    """Remove scripts and HTML tags."""
+    text = SCRIPT.sub("", text)
+    text = HTML_TAG.sub("", text)
+    return text.strip()
+
+
+def safe_text(min_length: int = 0, max_length: int = 250, message: str = "Fill in this field."):
+    """Make a checker that cleans the text, then checks its length."""
+    def check(text: str) -> str:
+        text = clean_text(text)
+        if len(text) < min_length:
+            raise HTTPException(400, message)
+        if len(text) > max_length:
+            raise HTTPException(400, f"Text is too long. The limit is {max_length} characters.")
+        return text
+
+    return AfterValidator(check)
 
 
 # 3. Server-side session cookies (HttpOnly + Secure in production)
