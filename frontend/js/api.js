@@ -128,7 +128,7 @@ function mapAnnouncement(a, atts = []) {
     summary: a.summary || '',
     details: a.description || '',
     altRoute: a.alternative_route || '',
-    updated: a.updated_at || a.created_at || '',
+    updated: a.updated_at || a.created_at ? penangStamp(a.updated_at || a.created_at) : '',
     attachments: atts.map(f => ({
       id: f.file_id,
       name: f.file_name,
@@ -138,12 +138,6 @@ function mapAnnouncement(a, atts = []) {
     }))
   };
 }
-
-// The API stores times in UTC. Show them in Penang time (UTC+8), as 'YYYY-MM-DDTHH:MM'.
-function penangStamp(value = Date.now()) {
-  return new Date(new Date(value).getTime() + 8 * 3600 * 1000).toISOString().slice(0, 16);
-}
-function penangToday() { return penangStamp().slice(0, 10); }
 
 function mapConcern(f) {
   const message = (m, text) => ({ date: penangStamp(m.created_at).slice(0, 10), time: penangStamp(m.created_at).slice(11), text });

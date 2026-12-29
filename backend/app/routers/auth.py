@@ -1,12 +1,9 @@
 """Module 1: User management, login/logout sessions, notifications, and admin actions."""
 
-import secrets
-import time
-
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
 from app.config import settings
-from app.database import get_supabase
+from app.database import get_supabase, new_supabase_client
 from app.schemas.auth import (
     ForgotPasswordIn,
     LoginIn,
@@ -17,7 +14,6 @@ from app.schemas.auth import (
 )
 from app.security import (
     COOKIE_NAME,
-    RESET_TOKENS,
     SESSIONS,
     create_session,
     delete_session,
@@ -82,15 +78,30 @@ def register(data: RegisterIn, response: Response):
     if data.role == "PROJECT_OFFICER" and sb.table("project_officers").select("officer_id").eq("officer_id", officer_id).limit(1).execute().data:
         raise HTTPException(409, "Officer ID is already registered.")
 
+    auth_sb = new_supabase_client()
+    try:
+        auth_user = auth_sb.auth.admin.create_user({
+            "email": email,
+            "password": data.password,
+            "email_confirm": True,
+        }).user
+    except Exception as e:
+        raise HTTPException(400, f"Could not register account in Supabase Auth: {e}")
+
     status = "APPROVED" if data.role == "COMMUNITY_USER" else "PENDING"
-    user = sb.table("users").insert({
-        "name": name,
-        "email": email,
-        "password": hash_password(data.password),
-        "phone_number": phone,
-        "role": data.role,
-        "account_status": status,
-    }).execute().data[0]
+    try:
+        user = sb.table("users").insert({
+            "user_id": auth_user.id,
+            "name": name,
+            "email": email,
+            "password": hash_password(data.password),
+            "phone_number": phone,
+            "role": data.role,
+            "account_status": status,
+        }).execute().data[0]
+    except Exception:
+        auth_sb.auth.admin.delete_user(auth_user.id)
+        raise
 
     if data.role == "PROJECT_OFFICER":
         sb.table("project_officers").insert({"user_id": user["user_id"], "officer_id": officer_id}).execute()
@@ -137,22 +148,31 @@ def get_me(request: Request, user: dict = Depends(get_current_user)):
 def forgot_password(data: ForgotPasswordIn):
     email = data.email.lower()
     res = get_supabase().table("users").select("user_id").eq("email", email).limit(1).execute()
-    body = {"message": f"If an account exists for {email}, a reset link has been sent (valid 30 min)."}
     if res.data:
-        token = secrets.token_urlsafe(32)
-        RESET_TOKENS[token] = {"user_id": res.data[0]["user_id"], "expires": time.time() + 1800}
-        if not settings.IS_PRODUCTION:
-            body["dev_reset_token"] = token
-    return body
+        try:
+            new_supabase_client().auth.reset_password_for_email(email)
+        except Exception as e:
+            raise HTTPException(502, f"Could not send reset email: {e}")
+    return {"message": f"If an account exists for {email}, an 8-digit reset code has been sent to your email."}
 
 
 @router.post("/auth/reset-password")
 def reset_password(data: ResetPasswordIn):
-    entry = RESET_TOKENS.pop(data.token, None)
-    if not entry or time.time() > entry["expires"]:
-        raise HTTPException(400, "Invalid or expired reset token.")
-    get_supabase().table("users").update({"password": hash_password(data.new_password)}).eq("user_id", entry["user_id"]).execute()
-    revoke_user_sessions(entry["user_id"])
+    email = data.email.lower()
+    auth_sb = new_supabase_client()
+    try:
+        verify_res = auth_sb.auth.verify_otp({
+            "email": email,
+            "token": data.token.strip(),
+            "type": "recovery",
+        })
+    except Exception:
+        raise HTTPException(400, "Invalid or expired reset code.")
+
+    auth_sb.auth.admin.update_user_by_id(verify_res.user.id, {"password": data.new_password})
+    res = get_supabase().table("users").update({"password": hash_password(data.new_password)}).eq("email", email).execute()
+    if res.data:
+        revoke_user_sessions(res.data[0]["user_id"])
     return {"message": "Password reset. Please log in again."}
 
 
@@ -173,6 +193,13 @@ def update_profile(data: ProfileIn, user: dict = Depends(get_current_user)):
 
     if updates:
         user = sb.table("users").update(updates).eq("user_id", user["user_id"]).execute().data[0]
+        if "email" in updates:
+            try:
+                new_supabase_client().auth.admin.update_user_by_id(
+                    user["user_id"], {"email": updates["email"], "email_confirm": True}
+                )
+            except Exception:
+                pass
     return {"message": "Profile updated.", "user": public_user(user)}
 
 
