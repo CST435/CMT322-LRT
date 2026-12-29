@@ -1,4 +1,4 @@
-"""Seed 4 sample announcements. Run from backend/:
+"""Seed 9 sample announcements. Run from backend/:
     .\.venv\Scripts\python.exe scripts\seed_module2.py
 """
 import sys
@@ -32,8 +32,39 @@ SAMPLE = [
     ("FP/AN/2026/0145", "Piling works at Gelugor station site", "WORK_SCHEDULE", "gelugor", "gelugor",
      "Jalan Sultan Azlan Shah, near Gelugor flyover", 5.3618, 100.3072,
      "2027-01-10", "2027-03-31", "Monday to Saturday, 8:00 am to 7:00 pm",
-     "Draft notice for bored piling works.", "Waiting for contractor confirmation.",
-     "No change to traffic.", "DRAFT"),
+     "Piling for the station foundations. Expect noise and lorries during working hours.",
+     "Bored piling will take place inside the hoarded site. No piling on Sundays or public holidays. Noise and dust levels are checked every day. Lorries will enter and leave the site from Jalan Sultan Azlan Shah with a flagman on duty.",
+     "No change to traffic. Expect slow lorries at the site entrance.", "PUBLISHED"),
+    ("FP/AN/2026/0139", "Jalan Jelutong walkway moved to the opposite side", "WALKWAY_CHANGE", "jelutong", "jelutong",
+     "Jalan Jelutong, in front of the Jelutong market", 5.3905, 100.315,
+     "2026-12-20", "2027-02-28", "24 hours",
+     "The walkway on the market side is closed. Use the covered walkway on the other side.",
+     "Utility pipes are being moved under the market-side walkway. A covered temporary walkway with handrails is open on the opposite side of Jalan Jelutong. A marshal will help people cross at the zebra crossing from 7:00 am to 7:00 pm.",
+     "Cross at the zebra crossing beside the market and use the covered walkway on the other side.", "PUBLISHED"),
+    ("FP/AN/2026/0140", "Jalan Mahsuri traffic diverted at night", "DETOUR", "bayanlepas", "bayanlepas",
+     "Jalan Mahsuri, Bayan Baru, near the Bayan Lepas station site", 5.3285, 100.2905,
+     "2026-12-28", "2027-03-15", "9:00 pm to 6:00 am, every night",
+     "One direction of Jalan Mahsuri is closed at night. Traffic uses a signed diversion.",
+     "Underground cables are being moved across Jalan Mahsuri. Eastbound traffic is diverted through the nearby side roads at night. Westbound traffic is not affected.",
+     "Eastbound: follow the diversion signs through Jalan Tengah and rejoin Jalan Mahsuri after the works.", "PUBLISHED"),
+    ("FP/AN/2026/0137", "Marine works for the Silicon Island link", "WORK_SCHEDULE", "silicon", "silicon",
+     "Coastal works area off Batu Maung, towards Silicon Island", 5.286, 100.311,
+     "2026-12-15", "2027-03-31", "Every day, 7:00 am to 7:00 pm",
+     "Barges and cranes working offshore. Fishing boats must keep out of the marked area.",
+     "Marine piling for the link to Silicon Island. A marked safety zone is in place around the barges. Local fishing jetties are not affected.",
+     "Boats should keep outside the yellow buoys around the works area.", "PUBLISHED"),
+    ("FP/AN/2026/0143", "Sungai Nibong slip road from Jalan Sultan Azlan Shah closed", "ROAD_CLOSURE", "sgnibong", "sgnibong",
+     "Slip road from Jalan Sultan Azlan Shah to the Sungai Nibong bus terminal", 5.344, 100.303,
+     "2027-01-11", "2027-02-28", "11:00 pm to 5:00 am, every night",
+     "The slip road will be closed at night to resurface the road near the station.",
+     "The slip road will be resurfaced after the drainage works. The bus terminal stays open. Buses will use the main entrance on Jalan Sultan Azlan Shah.",
+     "Continue on Jalan Sultan Azlan Shah and turn in at the next junction to reach the terminal.", "PUBLISHED"),
+    ("FP/AN/2026/0144", "Jalan Lapangan Terbang lane closure near Penang Airport", "ROAD_CLOSURE", "bayanlepas", "airport",
+     "Jalan Lapangan Terbang, approach to Penang International Airport", 5.2995, 100.283,
+     "2027-01-18", "2027-02-28", "24 hours",
+     "One lane will be closed in each direction while the viaduct crosses the road.",
+     "One lane in each direction will be closed for the viaduct crossing near the airport. Travellers should allow an extra 15 minutes to reach the airport.",
+     "Allow extra time. Airport buses keep their usual stops.", "PUBLISHED"),
 ]
 
 for (no, title, typ, area, station, loc, lat, lng, start, end, hrs, summary, desc, alt, st) in SAMPLE:
