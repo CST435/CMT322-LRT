@@ -18,12 +18,17 @@ def is_supabase_configured() -> bool:
     )
 
 
-@lru_cache(maxsize=1)
-def get_supabase() -> Client:
-    """Create and reuse a single Supabase client across requests."""
+def new_supabase_client() -> Client:
+    """Create a fresh client for auth calls so verify_otp() never alters get_supabase()."""
     if not is_supabase_configured():
         raise RuntimeError(
             "Supabase is not configured yet. Copy backend/.env.example to backend/.env "
             "and fill in SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY."
         )
     return create_client(settings.SUPABASE_URL, settings.SUPABASE_SERVICE_ROLE_KEY)
+
+
+@lru_cache(maxsize=1)
+def get_supabase() -> Client:
+    """Create and reuse a single Supabase client across requests."""
+    return new_supabase_client()

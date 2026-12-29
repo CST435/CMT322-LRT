@@ -13,7 +13,6 @@ from app.database import get_supabase
 
 COOKIE_NAME = "fp_session"
 SESSIONS: dict[str, dict] = {}      # {session_id: {"user_id": str, "last_active": float, "csrf": str}}
-RESET_TOKENS: dict[str, dict] = {}  # {token: {"user_id": str, "expires": float}}
 
 
 # 1. Password hashing (bcrypt with automatic random salt)
