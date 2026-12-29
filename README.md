@@ -1,5 +1,5 @@
 # Folder Structure
-
+```text
 CMT322-LRT/
 ├── backend/
 │   ├── app/
@@ -18,3 +18,4 @@ CMT322-LRT/
 │   ├── js/
 │   └── index.html
 └── README.md
+```
