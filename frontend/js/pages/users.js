@@ -43,10 +43,7 @@ function pageLogin() {
       <p style="margin-top:20px"><a href="#/forgot">Forgot password?</a></p>
       <p>No account yet? <a href="#/register">Register</a></p>
     </form>
-    <aside class="panel"><h2>Sign in as</h2>
-      <p class="small muted" style="margin:0 0 12px">Demo accounts use real API login (password: Password123!).</p>
-      <div class="stack">${demo.map(([r, em, name]) => `<button type="button" class="btn btn-secondary btn-block" data-demo-email="${em}" style="justify-content:flex-start">${icon('user')}${esc(ROLES[r])}<span class="small muted" style="margin-left:auto;font-weight:400">${esc(name)}</span></button>`).join('')}</div>
-    </aside></div>`);
+    </div>`);
   function after() {
     const f = $('#login-form');
     $('#pw-toggle').addEventListener('click', e => {
