@@ -142,11 +142,11 @@ function pageRegister() {
   return { title: 'Register', html, after };
 }
 
-function pageForgot() {
-  const html = head({ crumbs: [['Log in', '#/login'], ['Forgot password']], title: 'Forgot your password?', desc: 'Enter your email address and we will send you a link to set a new password.' }) +
+function pageForgot(q = {}) {
+  const html = head({ crumbs: [['Log in', '#/login'], ['Forgot password']], title: 'Forgot your password?', desc: 'Enter your email address and we will send you an 8-digit reset code.' }) +
   body(`<div id="fg-area"><form class="form" id="fg-form" novalidate>
-      ${inputField({ id: 'fg-email', label: 'Email address', type: 'email', required: true, attrs: 'autocomplete="email"' })}
-      <div class="form-actions"><button class="btn" type="submit">${icon('mail')}Send reset link</button><a class="btn btn-secondary" href="#/login">Back to log in</a></div>
+      ${inputField({ id: 'fg-email', label: 'Email address', type: 'email', required: true, value: q.email || '', attrs: 'autocomplete="email"' })}
+      <div class="form-actions"><button class="btn" type="submit">${icon('mail')}Send reset code</button><a class="btn btn-secondary" href="#/login">Back to log in</a></div>
     </form></div>`);
   function after() {
     $('#fg-form').addEventListener('submit', async e => {
@@ -156,28 +156,31 @@ function pageForgot() {
       if (!showErrors(f, errs)) return;
       try {
         const data = await api('/api/auth/forgot-password', { method: 'POST', body: { email } });
-        const devForm = data.dev_reset_token ? `<form class="form" id="rs-form" novalidate style="margin-top:20px">
-          <h2>Reset password (dev mode)</h2>
-          ${inputField({ id: 'fg-pw', label: 'New password', type: 'password', required: true, hint: 'At least 8 characters.', attrs: 'autocomplete="new-password"' })}
-          ${inputField({ id: 'fg-pw2', label: 'Confirm new password', type: 'password', required: true, attrs: 'autocomplete="new-password"' })}
-          <div class="form-actions"><button class="btn" type="submit">Reset password</button></div></form>` : '';
         $('#fg-area').innerHTML = `${callout(`<strong>Check your email.</strong>
-          <p style="margin:8px 0 0">${esc(data.message)}</p>`, 'success', 'tabindex="-1" id="fg-done"')}${devForm}
+          <p style="margin:8px 0 0">${esc(data.message)}</p>`, 'success', 'tabindex="-1" id="fg-done"')}
+          <form class="form" id="rs-form" novalidate style="margin-top:20px">
+            <h2>Enter your reset code</h2>
+            ${inputField({ id: 'fg-code', label: '8-digit reset code', type: 'text', required: true, attrs: 'inputmode="numeric" autocomplete="one-time-code"' })}
+            ${inputField({ id: 'fg-pw', label: 'New password', type: 'password', required: true, hint: 'At least 8 characters.', attrs: 'autocomplete="new-password"' })}
+            ${inputField({ id: 'fg-pw2', label: 'Confirm new password', type: 'password', required: true, attrs: 'autocomplete="new-password"' })}
+            <div class="form-actions"><button class="btn" type="submit">Reset password</button></div>
+          </form>
           <p style="margin-top:16px"><a class="btn btn-secondary" href="#/login">Back to log in</a></p>`;
         $('#fg-done').focus();
         const rf = $('#rs-form');
-        if (rf) rf.addEventListener('submit', async ev => {
+        rf.addEventListener('submit', async ev => {
           ev.preventDefault();
-          const p1 = $('#fg-pw').value, p2 = $('#fg-pw2').value, rErrs = [];
+          const code = val('fg-code'), p1 = $('#fg-pw').value, p2 = $('#fg-pw2').value, rErrs = [];
+          if (code.length < 8) rErrs.push({ id: 'fg-code', msg: 'Enter the 8-digit code from your email.' });
           if (p1.length < 8) rErrs.push({ id: 'fg-pw', msg: 'Your password must be at least 8 characters.' });
           if (p2 !== p1) rErrs.push({ id: 'fg-pw2', msg: 'The two passwords do not match.' });
           if (!showErrors(rf, rErrs)) return;
           try {
-            const res = await api('/api/auth/reset-password', { method: 'POST', body: { token: data.dev_reset_token, new_password: p1 } });
+            const res = await api('/api/auth/reset-password', { method: 'POST', body: { email, token: code, new_password: p1 } });
             $('#fg-area').innerHTML = `${callout(`<strong>${esc(res.message)}</strong>`, 'success', 'tabindex="-1" id="fg-done"')}<a class="btn" href="#/login">Back to log in</a>`;
             $('#fg-done').focus();
           } catch (err) {
-            showErrors(rf, [{ id: 'fg-pw', msg: err.message }]);
+            showErrors(rf, [{ id: 'fg-code', msg: err.message }]);
           }
         });
       } catch (err) {
@@ -195,7 +198,7 @@ function pageProfile() {
       ${inputField({ id: 'pf-name', label: 'Full name', required: true, value: u.name })}
       ${inputField({ id: 'pf-email', label: 'Email address', type: 'email', required: true, value: u.email })}
       ${inputField({ id: 'pf-phone', label: 'Mobile number', type: 'tel', value: u.phone })}
-      <div class="form-actions"><button class="btn" type="submit">Save changes</button><button class="btn btn-secondary" type="button" id="pf-pw">${icon('mail')}Send me a link to change my password</button></div>
+      <div class="form-actions"><button class="btn" type="submit">Save changes</button><button class="btn btn-secondary" type="button" id="pf-pw">${icon('mail')}Send me a code to change my password</button></div>
     </form>
     <aside class="panel"><h2>Account details</h2><dl class="dl">
       <dt>Account type</dt><dd>${esc(ROLES[S.role])}</dd>
@@ -208,6 +211,7 @@ function pageProfile() {
       try {
         const res = await api('/api/auth/forgot-password', { method: 'POST', body: { email: u.email } });
         toast(res.message);
+        go(`#/forgot?email=${encodeURIComponent(u.email)}`);
       } catch (err) { toast(err.message); }
     });
     $('#pf-form').addEventListener('submit', async e => {
