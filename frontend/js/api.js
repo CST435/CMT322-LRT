@@ -4,7 +4,7 @@
 const API_URL =
   location.hostname === 'localhost' ? 'http://localhost:8000' :
   location.hostname === '127.0.0.1' ? 'http://127.0.0.1:8000' :
-  'https://cmt322-lrt.onrender.com/';
+  'https://cmt322-lrt.onrender.com';
 
 const ROLE_FROM_API = {
   COMMUNITY_USER: 'community',
