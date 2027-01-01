@@ -124,9 +124,44 @@ function render() {
   if (PAGE_DATA[r.key] && allowed(r)) refreshData(r.key);
 }
 
+/* Grey outlines of the page, shown until the first data arrives so the screen is never blank. */
+function showLoading() {
+  const bar = (width, height = 16) => `<span class="skel" style="width:${width};height:${height}px"></span>`;
+  const repeat = (n, html) => Array(n).fill(html).join('');
+  const isHome = resolve(parseHash().parts).key === 'home';
+
+  // Keep the sidebar space, so the page does not jump when the menu appears
+  const docked = DESKTOP.matches;
+  document.body.classList.toggle('docked', docked);
+  document.documentElement.style.setProperty('--menu-top', $('#topbar').offsetHeight + 'px');
+  $('#menu-panel').hidden = !docked;
+  $('#menu-panel').innerHTML = `<div class="menu-section skel-stack" aria-hidden="true">${repeat(4, bar('75%', 20))}</div>`;
+  $('#menu-btn').innerHTML = icon('menu');
+  $('#menu-btn').setAttribute('aria-label', 'Open menu');
+
+  const notice = `<div class="skel-notice">${bar('36px', 36)}<div class="skel-stack">${bar('90%')}${bar('60%')}${bar('120px', 24)}</div></div>`;
+  const content = isHome
+    ? `<div class="filters">${repeat(5, bar('140px', 48))}</div>
+      <div class="map-layout"><div class="map-box"><div class="map skel"></div></div>
+      <div class="notice-panel">${repeat(4, notice)}</div></div>`
+    : `<div class="skel-stack">${bar('40%', 28)}${repeat(3, bar('100%', 88))}</div>`;
+  $('#main').innerHTML = `<section class="home-hero"><div class="wrap">
+      <h1>${isHome ? 'Announcements &amp; Notices' : 'Loading page'}</h1>
+      <p class="load-status" role="status"><span class="spinner" aria-hidden="true"></span><span id="load-text">Loading the latest updates…</span></p>
+    </div></section>
+    <div class="wrap home-main" aria-hidden="true">${content}</div>`;
+
+  // The free server sleeps when nobody visits, so explain a long wait
+  setTimeout(() => {
+    const text = $('#load-text');
+    if (text) text.textContent = 'Still loading. The first visit can take up to a minute.';
+  }, 4000);
+}
+
 async function start() {
   renderFooter();
   bindSidebar();
+  showLoading();
   window.addEventListener('hashchange', render);
   try {
     await loadSession();
