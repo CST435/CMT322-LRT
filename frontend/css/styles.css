@@ -969,3 +969,15 @@ body.docked .scrim { display: none !important; }
 .notice-map .map { height: 360px; }
 .notice-body { max-width: 880px; }
 @media (max-width: 640px) { .notice-map .map { height: 280px; } }
+
+/* Loading screen */
+.skel { display: block; max-width: 100%; border-radius: 8px; background: linear-gradient(90deg, var(--grey-bg) 25%, var(--band) 50%, var(--grey-bg) 75%) 0 0 / 200% 100%; animation: skel 1.6s linear infinite; }
+.filters .skel { border-radius: var(--pill); }
+.map.skel { border-radius: 0; }
+.skel-stack { display: grid; gap: 14px; }
+.skel-notice { display: grid; grid-template-columns: 36px 1fr; gap: 14px; padding: 20px 24px; border-bottom: 1px solid var(--line); }
+.load-status { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--muted); }
+.spinner { flex: none; width: 20px; height: 20px; border: 3px solid var(--line); border-top-color: var(--blue); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes skel { to { background-position: -200% 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .skel, .spinner { animation-duration: 0s; } }
