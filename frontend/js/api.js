@@ -1,9 +1,10 @@
 /* FuturePenang API helper: connects the frontend to FastAPI using HttpOnly session cookies. */
 
 // Change this to your Render HTTPS URL when deploying to production.
-const API_URL = location.hostname === 'localhost'
-  ? 'http://localhost:8000'
-  : 'http://127.0.0.1:8000';
+const API_URL =
+  location.hostname === 'localhost' ? 'http://localhost:8000' :
+  location.hostname === '127.0.0.1' ? 'http://127.0.0.1:8000' :
+  'https://cmt322-lrt.onrender.com/';
 
 const ROLE_FROM_API = {
   COMMUNITY_USER: 'community',
